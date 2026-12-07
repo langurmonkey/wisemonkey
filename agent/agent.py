@@ -19,6 +19,7 @@ from rich.prompt import Prompt
 from agent.at_files import expand_at_references
 from agent.commands import registry
 from agent.completion import SmartPathCompleter
+from agent.config import MODEL_SECTION
 from agent.console import err, info, newline, print
 from agent.core import Core
 from agent.emitter import TurnEmitter
@@ -516,7 +517,7 @@ class Agent:
 
         Token prices are provider- and model-specific and change without
         notice, so they are never hard-coded: the figure is shown only when
-        the user configured `model.pricing` (per million tokens, in
+        the user configured `model.main.pricing` (per million tokens, in
         currency units)::
 
             model:
@@ -526,7 +527,7 @@ class Agent:
 
         A made-up price would be worse than no price.
         """
-        pricing = self.core.config.get("model.pricing", None)
+        pricing = self.core.config.get(f"{MODEL_SECTION}.pricing", None)
         if not pricing or not prompt_tokens:
             return ""
         try:
@@ -693,7 +694,7 @@ class Agent:
         The line is always the same during a turn: the steering input has
         its own row, below this one (see :meth:`_footer_input`).
         """
-        model = self.core.config.get("model.name")
+        model = self.core.config.get(f"{MODEL_SECTION}.name")
         session = self.core.memory.session
         if self.remote is not None:
             used, limit, rate = self.remote.memory_stats()
@@ -1085,7 +1086,7 @@ class Agent:
                 " | <kbd>Ctrl</kbd>+<kbd>C</kbd>: clear / double-tap to quit"
             )
 
-        model = self.core.config.get("model.name")
+        model = self.core.config.get(f"{MODEL_SECTION}.name")
         unsafe = self.core.config.get("agent.unsafe", False)
         unsafe_warn = "  <unsafe-warn> ⚠ UNSAFE </unsafe-warn>" if unsafe else ""
         # `/resume` rebinds the memory singleton under us; keep the agent's own
@@ -1429,7 +1430,7 @@ class Agent:
         self.output.rule(style="agent")
         self.output.print(
             f"[agent]⩥ [bold]Wisemonkey[/bold] ⩤ [/agent]  "
-            f"[accent]⇒ {self.core.config.get('model.name')}[/accent]"
+            f"[accent]⇒ {self.core.config.get(f'{MODEL_SECTION}.name')}[/accent]"
         )
         self.output.print("  [kbd]Ctrl[/kbd]+[kbd]C[/kbd]: Cancel turn\n")
 

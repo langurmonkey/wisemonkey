@@ -39,6 +39,36 @@ else:
     load_dotenv(Path.home() / ".env", override=False)
 
 
+# Model configuration is grouped by role: the agent's own endpoint and the one
+# sub-agents run on. Both blocks are self-contained (provider, name, base_url,
+# api key variable, temperature, pricing, thinking, endpoints).
+MODEL_SECTION = "model.main"
+SUBAGENT_SECTION = "model.sub"
+
+# Keys that used to live directly under `model:`, before the role split.
+_LEGACY_MODEL_KEYS = (
+    "provider", "name", "base_url", "api_key_env", "temperature",
+    "pricing", "thinking", "endpoints",
+)
+
+
+def migrate_model_section(config: dict) -> bool:
+    """Move legacy flat ``model.*`` keys under ``model.main``; True if it moved.
+
+    Without this, an existing config silently loses its endpoint and the agent
+    starts on the built-in defaults, which looks like "it forgot my model".
+    The file is not rewritten here: the next save persists the new shape.
+    """
+    model = config.get("model")
+    if not isinstance(model, dict) or isinstance(model.get("main"), dict):
+        return False
+    legacy = {k: model.pop(k) for k in _LEGACY_MODEL_KEYS if k in model}
+    if not legacy:
+        return False
+    model["main"] = legacy
+    return True
+
+
 def _ensure_base_config():
     """Ensure base config directory exists, copy ./config.yaml if needed."""
     if BASE_CONFIG_FILE.exists():
@@ -118,6 +148,7 @@ class Config:
             with open(config_path, "r") as f:
                 file_config = yaml.safe_load(f)
                 self._config = file_config if isinstance(file_config, dict) else _get_defaults()
+            migrate_model_section(self._config)
         else:
             agent_dir = Path(__file__).resolve().parent
             repo_dir = agent_dir.parent
@@ -156,7 +187,7 @@ class Config:
         """Set a configuration value using dot notation.
 
         Args:
-            key: Dot-separated key (e.g., "model.temperature")
+            key: Dot-separated key (e.g., "model.main.temperature")
             value: Value to set
         """
         self.set_no_save(key, value)
@@ -166,7 +197,7 @@ class Config:
         """Set a configuration value using dot notation, but does not persist it.
 
         Args:
-            key: Dot-separated key (e.g., "model.temperature")
+            key: Dot-separated key (e.g., "model.main.temperature")
             value: Value to set
         """
         keys = key.split(".")
@@ -183,7 +214,7 @@ class Config:
         """Get a configuration value using dot notation.
 
         Args:
-            key: Dot-separated key (e.g., "model.temperature")
+            key: Dot-separated key (e.g., "model.main.temperature")
             default: Default value if key doesn't exist
 
         Returns:
@@ -204,7 +235,7 @@ class Config:
         """Checks if a configuration value using dot notation exists.
 
         Args:
-            key: Dot-separated key (e.g., "model.temperature")
+            key: Dot-separated key (e.g., "model.main.temperature")
 
         Returns:
             True if the configuration value exists

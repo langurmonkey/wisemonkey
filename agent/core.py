@@ -18,7 +18,12 @@ from typing import Any
 
 import tiktoken
 
-from agent.config import BASE_CONFIG_DIR, get_config, get_mcp_config_path
+from agent.config import (
+    BASE_CONFIG_DIR,
+    MODEL_SECTION,
+    get_config,
+    get_mcp_config_path,
+)
 from agent.mcp import MCPClient
 from agent.memory import Memory
 from agent.router import ModelRouter
@@ -438,7 +443,7 @@ class Core:
         # the final chunk carries it; None means the caller must estimate.
         usage: dict | None = None
 
-        thinking_display = self.config.get("model.thinking.display", False)
+        thinking_display = self.config.get(f"{MODEL_SECTION}.thinking.display", False)
 
         try:
             for chunk in response:
@@ -587,7 +592,7 @@ class Core:
         Send a single interaction to the LLM and get the non-streaming response.
         """
         
-        model_name = self.config.get("model.name", "qwen/qwen3.6-35b-a3b")
+        model_name = self.config.get(f"{MODEL_SECTION}.name", "qwen/qwen3.6-35b-a3b")
         try:
             return self.router.chat(
                 messages=messages,
@@ -650,7 +655,7 @@ class Core:
         """
         tools = get_tool_schemas()
         start = time.time()
-        model_name = self.config.get("model.name", "qwen/qwen3.6-35b-a3b")
+        model_name = self.config.get(f"{MODEL_SECTION}.name", "qwen/qwen3.6-35b-a3b")
         response = None
         first_chunk_time = None
         tool_calls: dict = {}

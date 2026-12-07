@@ -57,12 +57,14 @@ class BaseTest(unittest.TestCase):
         """Return a minimal valid config dict matching the project defaults."""
         return {
             "model": {
-                "name": "test-model",
-                "base_url": "http://localhost:1234/v1",
-                "temperature": 0.8,
-                "thinking": {
-                    "effort": "medium",
-                    "display": False,
+                "main": {
+                    "name": "test-model",
+                    "base_url": "http://localhost:1234/v1",
+                    "temperature": 0.8,
+                    "thinking": {
+                        "effort": "medium",
+                        "display": False,
+                    },
                 },
             },
             "embedding": {

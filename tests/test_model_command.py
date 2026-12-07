@@ -67,23 +67,23 @@ def _run(config, ui, core=None, name="/model"):
 class TestProviderFromURL(unittest.TestCase):
     def test_a_known_url_decides_the_provider_and_a_local_one_asks_no_key(self):
         """Asking is how an Anthropic key ends up offered to a generic host."""
-        config = _Config(**{"model.base_url": "", "model.provider": "generic"})
+        config = _Config(**{"model.main.base_url": "", "model.main.provider": "generic"})
         ui = _ScriptedUI(strings=["https://api.anthropic.com"], choices=["", "m1"])
         with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k"}, clear=False):
             ok, _msg, _c, _m = _run(config, ui)
-        assert ok and config.get("model.provider") == "anthropic"
+        assert ok and config.get("model.main.provider") == "anthropic"
         # Only the key variable and the model were offered as choices.
         assert len(ui.choice_prompts) == 2
 
         # A local endpoint has no key chain at all, so no key question.
-        config = _Config(**{"model.base_url": ""})
+        config = _Config(**{"model.main.base_url": ""})
         ui = _ScriptedUI(strings=["http://localhost:11434"], choices=["m1"])
         ok, _msg, _c, _m = _run(config, ui)
-        assert ok and config.get("model.provider") == "ollama"
+        assert ok and config.get("model.main.provider") == "ollama"
         assert ui.string_prompts == [" Enter the endpoint URL"]
 
     def test_an_unknown_url_asks_the_provider(self):
-        config = _Config(**{"model.base_url": "", "model.provider": "generic"})
+        config = _Config(**{"model.main.base_url": "", "model.main.provider": "generic"})
         ui = _ScriptedUI(choices=["generic", "", "m1"])
         with patch.dict(os.environ, {"WM_API_KEY_GENERIC": "k"}, clear=False):
             assert _run(config, ui)[0] is True
@@ -96,16 +96,16 @@ class TestKeyVariableStep(unittest.TestCase):
             (["generic", "OPENROUTER_API_KEY", "m1"], "or-key", "OPENROUTER_API_KEY"),
             (["generic", "", "m1"], "k", ""),
         ):
-            config = _Config(**{"model.base_url": ""})
+            config = _Config(**{"model.main.base_url": ""})
             ui = _ScriptedUI(strings=["https://openrouter.ai/api/v1"], choices=choices)
             env = {"OPENROUTER_API_KEY": environ} if stored else {"OPENAI_API_KEY": environ}
             with patch.dict(os.environ, env, clear=False):
                 ok, _msg, _c, _m = _run(config, ui)
-            assert ok and config.get("model.api_key_env") == stored, choices
+            assert ok and config.get("model.main.api_key_env") == stored, choices
 
     def test_an_unset_name_fails_before_the_router_is_built(self):
         """A missing key must surface here, not as an opaque model-list failure."""
-        config = _Config(**{"model.base_url": ""})
+        config = _Config(**{"model.main.base_url": ""})
         ui = _ScriptedUI(strings=["https://openrouter.ai/api/v1"],
                          choices=["generic", "NOT_SET_ANYWHERE"])
         core = _core()
@@ -117,7 +117,7 @@ class TestKeyVariableStep(unittest.TestCase):
 
 class TestSuccessMessageAndAlias(unittest.TestCase):
     def test_the_message_names_the_endpoint_and_url_is_an_alias(self):
-        config = _Config(**{"model.base_url": ""})
+        config = _Config(**{"model.main.base_url": ""})
         ui = _ScriptedUI(strings=["https://openrouter.ai/api/v1"],
                          choices=["generic", "OPENROUTER_API_KEY", "deepseek-v4"])
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-key"}, clear=False):
@@ -125,11 +125,11 @@ class TestSuccessMessageAndAlias(unittest.TestCase):
         for fragment in ("openrouter.ai", "OPENROUTER_API_KEY", "deepseek-v4"):
             assert fragment in msg, fragment
 
-        config = _Config(**{"model.base_url": ""})
+        config = _Config(**{"model.main.base_url": ""})
         ui = _ScriptedUI(strings=["http://localhost:11434"], choices=["m1"])
         core = _core()
         ok, _msg, _c, _m = _run(config, ui, core, name="/url")
-        assert ok and config.get("model.base_url") == "http://localhost:11434"
+        assert ok and config.get("model.main.base_url") == "http://localhost:11434"
         core.set_model.assert_called_once_with("m1")
 
 
@@ -144,20 +144,20 @@ class TestEndpointList(unittest.TestCase):
     ]
 
     def test_an_entry_supplies_url_provider_and_key_and_the_current_one_defaults(self):
-        config = _Config(**{"model.base_url": "", "model.endpoints": self.ENTRIES})
+        config = _Config(**{"model.main.base_url": "", "model.main.endpoints": self.ENTRIES})
         ui = _ScriptedUI(choices=["1", "OPENROUTER_API_KEY", "m1"])
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-key"}, clear=False):
             ok, msg, _c, _m = _run(config, ui)
         assert ok
         assert ui.string_prompts == []  # the URL is never typed by hand
-        assert config.get("model.base_url") == "https://openrouter.ai/api/v1"
-        assert config.get("model.provider") == "generic"
-        assert config.get("model.api_key_env") == "OPENROUTER_API_KEY"
+        assert config.get("model.main.base_url") == "https://openrouter.ai/api/v1"
+        assert config.get("model.main.provider") == "generic"
+        assert config.get("model.main.api_key_env") == "OPENROUTER_API_KEY"
         assert "OPENROUTER_API_KEY" in msg
 
         # The configured URL is the default, and a new one is still offered.
-        config = _Config(**{"model.base_url": "http://127.0.0.1:1234/v1",
-                            "model.endpoints": self.ENTRIES})
+        config = _Config(**{"model.main.base_url": "http://127.0.0.1:1234/v1",
+                            "model.main.endpoints": self.ENTRIES})
         ui = _ScriptedUI()
         ui.ask_choice = Mock(side_effect=lambda **kw: kw["default"])
         _run(config, ui)
@@ -168,12 +168,12 @@ class TestEndpointList(unittest.TestCase):
     def test_malformed_entries_fall_back_to_a_typed_url(self):
         """A typo in config.yaml must not make /model unusable."""
         config = _Config(**{
-            "model.base_url": "",
-            "model.endpoints": [None, 42, {}, {"name": "no url"}],
+            "model.main.base_url": "",
+            "model.main.endpoints": [None, 42, {}, {"name": "no url"}],
         })
         ui = _ScriptedUI(strings=["http://localhost:11434"], choices=["m1"])
         assert _run(config, ui)[0] is True
-        assert config.get("model.base_url") == "http://localhost:11434"
+        assert config.get("model.main.base_url") == "http://localhost:11434"
 
 
 class TestApiKeyListing(unittest.TestCase):
@@ -217,7 +217,7 @@ class TestApiKeyListing(unittest.TestCase):
 class TestNewKeyEntry(unittest.TestCase):
     def _run_typed_key(self, url, key):
         """Drive the flow to the "enter a new key" branch; return what was stored."""
-        config = _Config(**{"model.base_url": ""})
+        config = _Config(**{"model.main.base_url": ""})
         ui = _ScriptedUI(strings=[url, key],
                          choices=["generic", "__new_key__", "m1"], confirm=True)
         stored = {}
@@ -241,7 +241,7 @@ class TestNewKeyEntry(unittest.TestCase):
             "https://openrouter.ai/api/v1", "sk-brand-new"
         )
         assert ok and stored == {"OPENROUTER_API_KEY": "sk-brand-new"}
-        assert config.get("model.api_key_env") == "OPENROUTER_API_KEY"
+        assert config.get("model.main.api_key_env") == "OPENROUTER_API_KEY"
 
         _config, ok, stored = self._run_typed_key("https://example.test/v1", "sk-x")
         assert ok and stored == {"WM_API_KEY_GENERIC": "sk-x"}

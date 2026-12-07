@@ -576,7 +576,7 @@ Wisemonkey is typically driven through routers (OpenRouter, OpenCode, a local vL
 
 Local providers (`OLLAMA`, `LMSTUDIO`) resolve to no chain at all and get a `dummy` key. `api_key_candidates()` is the single definition of the order and is also what the missing-key error and `get_status()` render, so the message names every variable actually tried instead of guessing one. Two invariants the tests pin: only step 4 is shared (so `WM_API_KEY_GENERIC` never satisfies an Anthropic request), and an empty value anywhere in the chain is skipped rather than treated as a stop.
 
-Do not collapse the chain into one variable, and do not cache the resolved key on the router: the point of the design is that switching `model.provider` / `model.base_url` re-resolves correctly.
+Do not collapse the chain into one variable, and do not cache the resolved key on the router: the point of the design is that switching `model.main.provider` / `model.main.base_url` re-resolves correctly.
 
 ### The endpoint is one decision (`agent/commands.py`)
 
@@ -684,7 +684,8 @@ Sessions are directories under `~/.local/share/wisemonkey/sessions/`. Each sessi
 ## Configuration
 
 Configuration lives in `$XDG_CONFIG_HOME/wisemonkey/config.yaml` (created on first run). Key sections:
-- `model` — provider, name, base_url, endpoints (usual URLs offered by `/model`), temperature, reasoning
+- `model.main` — the agent's own endpoint: provider, name, base_url, endpoints (usual URLs offered by `/model`), temperature, thinking, api_key_env, pricing
+- `model.sub` — the same keys for sub-agents (absent = inherit `main`)
 - `embedding` — embedding model name and endpoint
 - `agent` — max_turns, system_prompt, max_chat_history, vi_mode, soul_file, global_soul_file, context_files
 

@@ -1,51 +1,71 @@
 # Wisemonkey Configuration
 
-# Main model
+# Models, one self-contained endpoint block per role: `main` is the model the
+# agent itself runs on, `sub` is the model sub-agents run on. Every key mirrors
+# between them, so an endpoint can be switched for one role without touching
+# the other.
 model:
-  # Provider: openai, ollama, lmstudio, anthropic, generic (OpenAI-compatible)
-  provider: generic
-  # Model name
-  name: qwen/qwen3.6-35b-a3b
-  # URL of the OpenAI endpoint
-  base_url: http://127.0.0.1:1234/v1
-  # Usual endpoints, offered as a picker by /model (and /url). Each entry is a
-  # base_url plus, optionally, a name for the list, the provider (skips the
-  # provider question) and the env var holding that endpoint's key, so
-  # switching back and forth is one selection instead of four answers.
-  # "Enter a new URL..." is always offered at the bottom, and a bare URL string
-  # is accepted as a shorthand for an entry with no extras.
-  # endpoints:
-  #   - name: Local (LM Studio)
-  #     base_url: http://127.0.0.1:1234/v1
-  #     provider: lmstudio
-  #   - name: OpenRouter
-  #     base_url: https://openrouter.ai/api/v1
-  #     provider: generic
-  #     api_key_env: OPENROUTER_API_KEY
-  #   - https://api.openai.com/v1
-  # Temperature setting for inference
-  temperature: 0.8
-  # Name of the environment variable holding this endpoint's API key. Set it
-  # when you use several routers/endpoints and want to keep their keys side by
-  # side, e.g. OPENROUTER_API_KEY or OPENCODE_API_KEY. It is a variable NAME,
-  # never the key itself, so config.yaml stays safe to share.
-  # Left unset, the key is resolved from the environment in this order:
-  #   WM_API_KEY_<PROVIDER>  (e.g. WM_API_KEY_GENERIC, WM_API_KEY_ANTHROPIC)
-  #   the provider's conventional var (OPENAI_API_KEY / ANTHROPIC_API_KEY)
-  #   WM_API_KEY  (generic fallback, tried last)
-  # api_key_env: OPENROUTER_API_KEY
-  # Token prices, per million tokens, in your currency. Optional: when set,
-  # the per-turn cost is shown in the status line. Leave unset to hide cost
-  # (a made-up price would be worse than none).
-  # pricing:
-  #   input: 3.0
-  #   output: 15.0
-  # Configure model reasoning
-  thinking:
-    # none, minimal, low, medium, high, xhigh, max
-    effort: low
-    # Display the model internal thinking
-    display: False
+  # The agent's own model
+  main:
+    # Provider: openai, ollama, lmstudio, anthropic, generic (OpenAI-compatible)
+    provider: generic
+    # Model name
+    name: qwen/qwen3.6-35b-a3b
+    # URL of the OpenAI endpoint
+    base_url: http://127.0.0.1:1234/v1
+    # Usual endpoints, offered as a picker by /model (and /url). Each entry is a
+    # base_url plus, optionally, a name for the list, the provider (skips the
+    # provider question) and the env var holding that endpoint's key, so
+    # switching back and forth is one selection instead of four answers.
+    # "Enter a new URL..." is always offered at the bottom, and a bare URL
+    # string is accepted as a shorthand for an entry with no extras.
+    # endpoints:
+    #   - name: Local (LM Studio)
+    #     base_url: http://127.0.0.1:1234/v1
+    #     provider: lmstudio
+    #   - name: OpenRouter
+    #     base_url: https://openrouter.ai/api/v1
+    #     provider: generic
+    #     api_key_env: OPENROUTER_API_KEY
+    #   - https://api.openai.com/v1
+    # Temperature setting for inference
+    temperature: 0.8
+    # Name of the environment variable holding this endpoint's API key. Set it
+    # when you use several routers/endpoints and want to keep their keys side
+    # by side, e.g. OPENROUTER_API_KEY or OPENCODE_API_KEY. It is a variable
+    # NAME, never the key itself, so config.yaml stays safe to share.
+    # Left unset, the key is resolved from the environment in this order:
+    #   WM_API_KEY_<PROVIDER>  (e.g. WM_API_KEY_GENERIC, WM_API_KEY_ANTHROPIC)
+    #   the provider's conventional var (OPENAI_API_KEY / ANTHROPIC_API_KEY)
+    #   WM_API_KEY  (generic fallback, tried last)
+    # api_key_env: OPENROUTER_API_KEY
+    # Token prices, per million tokens, in your currency. Optional: when set,
+    # the per-turn cost is shown in the status line. Leave unset to hide cost
+    # (a made-up price would be worse than none).
+    # pricing:
+    #   input: 3.0
+    #   output: 15.0
+    # Configure model reasoning
+    thinking:
+      # none, minimal, low, medium, high, xhigh, max
+      effort: low
+      # Display the model internal thinking
+      display: False
+
+  # The model sub-agents (delegated tasks) run on. Same keys as `main`.
+  # Left out entirely, sub-agents inherit `main`.
+  # sub:
+  #   provider: generic
+  #   name: qwen/qwen3.6-8b
+  #   base_url: http://127.0.0.1:1234/v1
+  #   temperature: 0.3
+  #   # Limits for delegated work
+  #   max_turns: 15
+  #   # Tools a sub-agent may use; empty means every tool except delegation
+  #   tools: [read_file, search_content, patch_file]
+  #   thinking:
+  #     effort: low
+  #     display: False
 
 # Embedding model
 embedding:

@@ -14,7 +14,7 @@ Supported features:
 - List available models
 
 Provider detection:
-1. Explicit `model.provider` in config.yaml (e.g. "openai", "anthropic", etc.)
+1. Explicit `model.main.provider` in config.yaml (e.g. "openai", "anthropic", etc.)
 2. Auto-detection from well-known base_urls
 3. Falls back to "generic" (OpenAI-compatible)
 """
@@ -24,7 +24,7 @@ import os
 from enum import Enum
 from typing import Any, Optional
 
-from agent.config import get_config
+from agent.config import MODEL_SECTION, get_config
 
 
 def _parse_args(args: str) -> dict:
@@ -70,7 +70,7 @@ _PROVIDER_URLS = [
 # the provider changed. So resolution is an ordered chain, per provider, and
 # the first non-empty entry wins:
 #
-#   1. ``model.api_key_env``  -- the env var *name* from config.yaml. Explicit
+#   1. ``model.main.api_key_env``  -- the env var *name* from config.yaml. Explicit
 #      wins, and naming a var rather than storing a secret keeps the key out of
 #      a config file that may be shared or committed.
 #   2. ``WM_API_KEY_<PROVIDER>`` -- namespaced, so several endpoint keys can
@@ -200,7 +200,7 @@ def suggest_key_env(base_url: str) -> str:
 def api_key_candidates(provider: Provider, explicit_env: str = "") -> list[str]:
     """Return the env var names tried for ``provider``, in order.
 
-    Order is "most explicit wins": the configured ``model.api_key_env``, then
+    Order is "most explicit wins": the configured ``<section>.api_key_env``, then
     the namespaced ``WM_API_KEY_<PROVIDER>``, then the provider's conventional
     var, then the generic ``WM_API_KEY`` fallback. Exposed so the "missing key"
     error can name every name it looked for instead of guessing.
@@ -331,9 +331,12 @@ class ModelRouter:
         models = router.list_models()
     """
 
-    def __init__(self, config=None, session=None):
+    def __init__(self, config=None, session=None, section: str = MODEL_SECTION):
         self.config = config or get_config()
         self.session = session
+        # The config block this router reads. A sub-agent router passes
+        # "model.sub" and needs no other change.
+        self.section = section
         self.provider: Provider = Provider.GENERIC
 
         # SDK clients \u2014 only the one matching self.provider will be created
@@ -358,14 +361,14 @@ class ModelRouter:
         Returns:
             (ok, error_message) tuple.
         """
-        self._base_url = self.config.get("model.base_url", "").strip()
-        self._model_name = self.config.get("model.name", "")
-        self._temperature = self.config.get("model.temperature", 0.6)
-        effort = str(self.config.get("model.thinking.effort", "low") or "").strip().lower()
+        self._base_url = self.config.get(f"{self.section}.base_url", "").strip()
+        self._model_name = self.config.get(f"{self.section}.name", "")
+        self._temperature = self.config.get(f"{self.section}.temperature", 0.6)
+        effort = str(self.config.get(f"{self.section}.thinking.effort", "low") or "").strip().lower()
         self._thinking_effort = effort or "none"
 
         # 1. Detect provider
-        explicit = self.config.get("model.provider", "").strip().lower()
+        explicit = self.config.get(f"{self.section}.provider", "").strip().lower()
         if explicit:
             try:
                 self.provider = Provider(explicit)
@@ -375,7 +378,7 @@ class ModelRouter:
             self.provider = _detect_provider(self._base_url)
 
         # 2. Resolve API key
-        explicit_env = self.config.get("model.api_key_env", "") or ""
+        explicit_env = self.config.get(f"{self.section}.api_key_env", "") or ""
         self._key_env = str(explicit_env).strip()
         api_key = _get_api_key(self.provider, self._key_env)
         if not api_key and self.provider in (Provider.OPENAI, Provider.ANTHROPIC):
@@ -383,7 +386,7 @@ class ModelRouter:
             return False, (
                 f"Missing API key for {self.provider.value}. Tried: {tried}. "
                 f"Set one in your environment or .env file, or point "
-                f"model.api_key_env at a variable holding the key, or run "
+                f"{self.section}.api_key_env at a variable holding the key, or run "
                 f"/onboard."
             )
 
@@ -427,7 +430,7 @@ class ModelRouter:
     @model_name.setter
     def model_name(self, name: str):
         self._model_name = name
-        self.config.set("model.name", name)
+        self.config.set(f"{self.section}.name", name)
 
     @property
     def temperature(self) -> float:
@@ -436,7 +439,7 @@ class ModelRouter:
     @temperature.setter
     def temperature(self, value: float):
         self._temperature = value
-        self.config.set("model.temperature", value)
+        self.config.set(f"{self.section}.temperature", value)
 
     @property
     def thinking_effort(self) -> str:
@@ -445,7 +448,7 @@ class ModelRouter:
     @thinking_effort.setter
     def thinking_effort(self, effort: str):
         self._thinking_effort = effort
-        self.config.set("model.thinking.effort", effort)
+        self.config.set(f"{self.section}.thinking.effort", effort)
 
     # ------------------------------------------------------------------
     # Chat

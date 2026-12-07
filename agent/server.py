@@ -24,6 +24,7 @@ from typing import cast
 from pathlib import Path
 
 from agent.commands import registry
+from agent.config import MODEL_SECTION
 from agent.core import Core
 from agent.emitter import TurnEmitter
 from agent.ipc import (
@@ -290,7 +291,7 @@ class WisemonkeyServer:
         handshake = HandshakePayload(
             server_version=_server_version(),
             session=self.session,
-            model=self.core.config.get("model.name", ""),
+            model=self.core.config.get(f"{MODEL_SECTION}.name", ""),
             server_pid=os.getpid(),
             started_at=time.time(),
             session_dir=str(self.core.memory.session_dir),

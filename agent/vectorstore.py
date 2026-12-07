@@ -13,7 +13,7 @@ from chromadb.api.types import Metadata
 
 from pathlib import Path
 from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
-from agent.config import get_config
+from agent.config import MODEL_SECTION, get_config
 
 
 class VectorStore:
@@ -36,7 +36,7 @@ class VectorStore:
         if embedding_model is None:
             embedding_model = config.get("embedding.name", "text-embedding-3-small")
         if base_url is None:
-            base_url = config.get("embedding.base_url") or config.get("model.base_url", "")
+            base_url = config.get("embedding.base_url") or config.get(f"{MODEL_SECTION}.base_url", "")
 
         # Embedding function
         openai_api_key = ""  # Read from env by openai package

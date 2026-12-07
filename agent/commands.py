@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pubsub import pub
 
+from agent.config import MODEL_SECTION
 from agent.output import OutputAdapter, get_output_or_ipc
 from agent.tokens import count_tokens
 from agent.utils import resize_image
@@ -327,7 +328,7 @@ def _cmd_reasoning(
 
         # Reasoning display
         opts = [("true", "Yes"), ("false", "No")]
-        defa = config.get("model.thinking.display")
+        defa = config.get(f"{MODEL_SECTION}.thinking.display")
 
         visible = ui.ask_choice(
             message="Display reasoning:",
@@ -335,7 +336,7 @@ def _cmd_reasoning(
             default=str(defa).lower(),
         )
         visible_bool = visible == "true"
-        config.set("model.thinking.display", visible_bool)
+        config.set(f"{MODEL_SECTION}.thinking.display", visible_bool)
     except Exception as e:
         ui.err(str(e))
 
@@ -1275,15 +1276,15 @@ def _default_key_var(provider: str) -> str:
     return f"WM_API_KEY_{(provider or 'generic').upper()}"
 
 
-def _endpoints(config) -> list[dict]:
-    """Normalise ``model.endpoints`` into a list of endpoint dicts.
+def _endpoints(config, section: str = MODEL_SECTION) -> list[dict]:
+    """Normalise ``<section>.endpoints`` into a list of endpoint dicts.
 
     Each entry is either a bare URL string or a mapping with ``name``,
     ``base_url`` (``url`` is accepted too), ``provider`` and ``api_key_env``.
     Malformed entries are dropped rather than raising: one typo must not make
     ``/model`` unusable.
     """
-    raw = config.get("model.endpoints") or []
+    raw = config.get(f"{section}.endpoints") or []
     if isinstance(raw, (str, dict)):
         raw = [raw]
     if not isinstance(raw, (list, tuple)):
@@ -1397,7 +1398,8 @@ def _store_new_key(ui, name: str, base_url: str, provider: str) -> tuple[str, st
 
 
 def _configure_endpoint(
-    core, params, output: OutputAdapter | None = None
+    core, params, output: OutputAdapter | None = None,
+    section: str = MODEL_SECTION,
 ) -> tuple[bool, str | None, str | None, str | None]:
     """Configure a whole endpoint in one flow.
 
@@ -1406,7 +1408,7 @@ def _configure_endpoint(
     keys, and the key belongs to the endpoint rather than to the model.
 
     Steps: URL -> provider -> key variable -> router init -> model. The URL step
-    is a picker over ``model.endpoints`` (the URLs one actually uses, each
+    is a picker over ``<section>.endpoints`` (the URLs one actually uses, each
     remembering the key variable it wants) with "enter a new URL" as one of its
     options, and the key step likewise lets one name a new variable or paste a
     key that is then stored in the config .env. Neither list is a cage: free
@@ -1426,8 +1428,8 @@ def _configure_endpoint(
     # --- 1. Endpoint URL -------------------------------------------------
     # The configured list first, free text behind one entry of it. With no list
     # configured this is exactly the old flow: ask for the URL.
-    current_url = config.get("model.base_url") or ""
-    entries = _endpoints(config)
+    current_url = config.get(f"{section}.base_url") or ""
+    entries = _endpoints(config, section)
     selected_entry: dict | None = None
     if entries:
         endpoint_options = [
@@ -1457,14 +1459,14 @@ def _configure_endpoint(
         new_url = ui.ask_string(" Enter the endpoint URL", default=current_url).strip()
     else:
         new_url = selected_entry["base_url"]
-    config.set("model.base_url", new_url)
+    config.set(f"{section}.base_url", new_url)
 
     # --- 2. Provider -----------------------------------------------------
     # Precedence: what the entry declares, then a canonical URL (which decides
     # the provider outright), then a question. Asking about a known URL is how
     # people end up sending their Anthropic key to a generic host.
     detected = _match_provider_url(new_url)
-    current_provider = config.get("model.provider", "")
+    current_provider = config.get(f"{section}.provider", "")
     provider_opts = [
         (Provider.OPENAI.value, "OpenAI"),
         (Provider.ANTHROPIC.value, "Anthropic"),
@@ -1494,7 +1496,7 @@ def _configure_endpoint(
             options=provider_opts,
             default=default_provider,
         )
-    config.set("model.provider", selected_provider)
+    config.set(f"{section}.provider", selected_provider)
 
     # --- 3. API key variable ---------------------------------------------
     # Asked before the router is reinitialized because the key is what the
@@ -1505,7 +1507,7 @@ def _configure_endpoint(
     candidates = api_key_candidates(Provider(selected_provider))
     stored_key_path = ""
     if candidates:
-        current_env = str(config.get("model.api_key_env", "") or "").strip()
+        current_env = str(config.get(f"{section}.api_key_env", "") or "").strip()
         entry_env = (selected_entry or {}).get("api_key_env", "")
         suggested_env = suggest_key_env(new_url) or _default_key_var(selected_provider)
         key_options = _key_variable_options(
@@ -1554,7 +1556,7 @@ def _configure_endpoint(
                 ui, "", new_url, selected_provider
             )
 
-        config.set("model.api_key_env", new_env)
+        config.set(f"{section}.api_key_env", new_env)
         if new_env and not os.environ.get(new_env, "").strip():
             chain = " or ".join(candidates)
             return (
@@ -1600,7 +1602,7 @@ def _configure_endpoint(
         success = core.set_model(result)
         if success:
             pub.sendMessage("prompt-update")
-            key_src = config.get("model.api_key_env", "") or "auto"
+            key_src = config.get(f"{section}.api_key_env", "") or "auto"
             if stored_key_path:
                 key_src += f" (saved to {stored_key_path})"
             return (

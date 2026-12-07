@@ -91,7 +91,7 @@ echo "ANTHROPIC_API_KEY=your-api-key-here" > .env
 
 Wisemonkey is usually driven through a router — OpenRouter, OpenCode, a local vLLM — and each of those wants its own key. A single global variable cannot cover that: you would have to rewrite it on every switch (into shell history), and one endpoint's key would be sent to another the moment the provider changed. So the key is resolved from an **ordered, per-provider chain**, first non-empty wins:
 
-1. `model.api_key_env` — the environment variable **name** given in `config.yaml`. Explicit always wins.
+1. `model.main.api_key_env` — the environment variable **name** given in `config.yaml`. Explicit always wins.
 2. `WM_API_KEY_<PROVIDER>` — namespaced, so several keys coexist. Providers are `GENERIC`, `OPENAI`, `ANTHROPIC` (`WM_API_KEY_GENERIC`, …). This is the one that makes router hopping painless.
 3. The provider's conventional variable — `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`. Existing setups keep working untouched.
 4. `WM_API_KEY` — a generic fallback, tried **last**, for every key-bearing provider.
@@ -111,10 +111,11 @@ EOF
 
 ```yaml
 model:
-  provider: generic
-  base_url: https://openrouter.ai/api/v1
-  api_key_env: OPENROUTER_API_KEY   # name only, never the key itself
-  name: anthropic/claude-sonnet-4.5
+  main:
+    provider: generic
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY   # name only, never the key itself
+    name: anthropic/claude-sonnet-4.5
 ```
 
 Switching to OpenCode is then two lines in `config.yaml`, with both keys still in `.env` and neither moving to your shell history. If you do not care which key is which, the namespaced variables need no config at all:
@@ -126,19 +127,20 @@ WM_API_KEY_ANTHROPIC=sk-ant-...
 
 In the agent loop, `/model` configures a whole endpoint in one flow: URL → provider → key variable → model (`/url` is an alias for the same flow). A canonical URL picks the provider for you, an unknown host asks whether it is OpenAI-compatible, and a local endpoint asks no key question at all. The key step is a list, not free text: it offers the host's conventional name first (`OPENROUTER_API_KEY` for `openrouter.ai`, `OPENCODE_API_KEY` for `opencode.ai`), marks the variables that are actually set in your environment, and keeps auto-detect as the default.
 
-Endpoints you use regularly can be listed under `model.endpoints`, and the URL step then becomes a picker with "Enter a new URL..." as its last entry:
+Endpoints you use regularly can be listed under `model.main.endpoints`, and the URL step then becomes a picker with "Enter a new URL..." as its last entry:
 
 ```yaml
 model:
-  endpoints:
-    - name: Local (LM Studio)
-      base_url: http://127.0.0.1:1234/v1
-      provider: lmstudio          # skips the provider question
-    - name: OpenRouter
-      base_url: https://openrouter.ai/api/v1
-      provider: generic
-      api_key_env: OPENROUTER_API_KEY   # the key this endpoint wants
-    - https://api.openai.com/v1         # bare URL = entry with no extras
+  main:
+    endpoints:
+      - name: Local (LM Studio)
+        base_url: http://127.0.0.1:1234/v1
+        provider: lmstudio          # skips the provider question
+      - name: OpenRouter
+        base_url: https://openrouter.ai/api/v1
+        provider: generic
+        api_key_env: OPENROUTER_API_KEY   # the key this endpoint wants
+      - https://api.openai.com/v1         # bare URL = entry with no extras
 ```
 
 Picking an entry sets its URL, provider and key variable at once, so switching back and forth is one selection. The key list likewise shows **every** `*_API_KEY` variable found in `.env` or the environment, not just the presets. Two entries are always appended for anything new: "Enter a different variable name..." and "Enter a new API key", which prompts for the value and writes it to `~/.config/wisemonkey/.env` (mode `600`), so a new key never needs a hand-edited file or a restart.
@@ -150,7 +152,7 @@ If a key cannot be found, Wisemonkey names every variable it tried, e.g.
 ```
 Missing API key for generic. Tried: WM_API_KEY_GENERIC, OPENAI_API_KEY,
 WM_API_KEY. Set one in your environment or .env file, or point
-model.api_key_env at a variable holding the key, or run /onboard.
+model.main.api_key_env at a variable holding the key, or run /onboard.
 ```
 
 
@@ -551,7 +553,7 @@ In addition to persistent memory, the agent maintains a **chat history** of rece
 - Large file reads can be limited with the `read_file` tool's `max_lines` parameter (like `head`), or read as a window with `offset` (a 1-based start line, like `tail -n +N`)
 - Targeted edits use `patch_file`, which can match text (whitespace-tolerant, exact-match required) or patch by line range with `start_line`/`end_line`
 - `search_content` searches file contents by literal substring (default) or by Python regular expression (`regex: true`), with context lines, glob filters, depth limits and a reported result cap
-- The token count is live: the footer shows a per-turn Δ while the model streams, the status line shows the exact delta, provider-reported prompt tokens and (if `model.pricing` is configured) the turn's cost
+- The token count is live: the footer shows a per-turn Δ while the model streams, the status line shows the exact delta, provider-reported prompt tokens and (if `model.main.pricing` is configured) the turn's cost
 - All color comes from one palette (`agent/palette.py`); the Rich theme, the prompt, the sticky footer, and other components cannot drift apart
 - Long-running commands can be backgrounded with `spawn`, watched incrementally with `poll_job`, and stopped with `kill_job` (which signals the whole process group and returns the output printed before death)
 
