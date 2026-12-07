@@ -384,34 +384,6 @@ The configuration file can be session-specific. When a session starts, the agent
 
 > Sessions are matched by the directory name in the sessions location (`~/.local/share/wisemonkey/sessions`). You can rename a session by just renaming the directory! 
 
-### Client/server mode
-
-Wisemonkey can run as a client/server split: a **server** owns the session (chat memory, profile, notes, vector store, model connection), and **clients** are thin frontends that connect to it and render the UI.
-
-Start a persistent daemon server with `--server`:
-
-```bash
-# Start a daemon server for the 'default' session
-wmk --server
-# Or for a named session
-wmk --server my-project
-```
-
-The server binds a Unix domain socket at `$XDG_RUNTIME_DIR/wisemonkey/$SESSION.sock` (e.g. `/run/user/1000/wisemonkey/default.sock`) and stays running until stopped.
-
-Any client started afterwards **tries to attach to an existing daemon for its session first**. If a server is up, the client runs as a thin remote client: turns, slash commands, cancellation, and memory stats all flow over the socket, while shell commands (`!`) run locally and their results are recorded in the server's chat history. If no server is up, the client falls back to the normal mode, where an ephemeral server is spawned for the duration of the client's lifespan.
-
-```bash
-# Terminal 1: start the daemon
-wmk --server my-project
-# Terminal 2: attach to it (same session name!)
-wmk my-project
-```
-
-> Clients attach by **session name**: a client for `session2` will never connect to a daemon running `session1` — it simply starts its own independent session.
-
-This also means several clients can share a single session state through one daemon, and the session's chat history survives client restarts while the daemon keeps running.
-
 ### `vi` mode
 
 You can enable `vi` mode for the current session with the [command](#commands) `/vi on`, or permanently in the [configuration](#configuration).
@@ -447,6 +419,54 @@ Prefix an input with `!` to run it directly in the shell instead of sending it t
 ```
 
 The command runs synchronously (60 s timeout by default), its stdout, stderr, and exit code are printed, and the command together with its result is appended to the session chat memory, so the model can use it as context on the next turn. Since you type the command yourself, no confirmation is requested — this is the same trust model as running it in a terminal.
+
+### Sub-agents
+
+A sub-agent is a **separate `wmk` process** that runs one self-contained task with its own session and its own model (`model.sub`), and reports a final answer. Being another process, it never shares the parent's chat history, terminal, or footer.
+
+```yaml
+model:
+  sub:                            # optional: absent means "same as model.main"
+    name: qwen/qwen3.6-8b
+    base_url: http://127.0.0.1:1234/v1
+    max_depth: 1                  # 1 = a sub-agent cannot delegate further
+    timeout: 600                  # seconds before its process group is killed
+    retain_sessions: 10           # what /subagents-clean keeps by default
+```
+
+The agent delegates through `delegate_task(task, context_files, constraints)`, or `delegate_tasks([...])` for several independent tasks in parallel; you can do the same between turns with `/subagent Summarise @tools/ in one paragraph`.
+
+Both are **synchronous**: the caller waits for the answer. The child starts with an **empty** chat history — it sees only the brief (task, constraints, `@path` files), so anything it needs must be in there.
+
+Each child gets a sibling session `<parent>::task-N`. List and prune them with `/subagents` and `/subagents-clean [N|all]`; your own sessions are never touched. A sub-agent's confirmations are answered **no** unless `agent.unsafe` is set, since a headless process has nobody to ask.
+
+### Client/server mode
+
+Wisemonkey can run as a client/server split: a **server** owns the session (chat memory, profile, notes, vector store, model connection), and **clients** are thin frontends that connect to it and render the UI.
+
+Start a persistent daemon server with `--server`:
+
+```bash
+# Start a daemon server for the 'default' session
+wmk --server
+# Or for a named session
+wmk --server my-project
+```
+
+The server binds a Unix domain socket at `$XDG_RUNTIME_DIR/wisemonkey/$SESSION.sock` (e.g. `/run/user/1000/wisemonkey/default.sock`) and stays running until stopped.
+
+Any client started afterwards **tries to attach to an existing daemon for its session first**. If a server is up, the client runs as a thin remote client: turns, slash commands, cancellation, and memory stats all flow over the socket, while shell commands (`!`) run locally and their results are recorded in the server's chat history. If no server is up, the client falls back to the normal mode, where an ephemeral server is spawned for the duration of the client's lifespan.
+
+```bash
+# Terminal 1: start the daemon
+wmk --server my-project
+# Terminal 2: attach to it (same session name!)
+wmk my-project
+```
+
+> Clients attach by **session name**: a client for `session2` will never connect to a daemon running `session1` — it simply starts its own independent session.
+
+This also means several clients can share a single session state through one daemon, and the session's chat history survives client restarts while the daemon keeps running.
 
 ## Mid-turn steering
 

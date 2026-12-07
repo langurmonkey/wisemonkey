@@ -9,6 +9,7 @@ Wisemonkey is a simple, extensible CLI AI agent for Linux and macOS terminals. I
 ```
 wisemonkey/
 ├── agent/                  # Core agent code.
+│   ├── __main__.py         # CLI entry point: argument parsing, one-shot and daemon modes.
 │   ├── agent.py            # REPL frontend: agent loop, prompt handling, key bindings.
 │   ├── client.py           # Client-side connection to a daemon server.
 │   ├── server.py           # Daemon server (UDS) owning the session Core.
@@ -21,8 +22,10 @@ wisemonkey/
 │   ├── at_files.py         # @file/@dir reference expansion.
 │   ├── shellcmd.py         # `!` shell command handling.
 │   ├── startup.py          # Startup banner and info rendering.
+│   ├── steer.py            # Mid-turn steering: cbreak reader and line editor.
 │   ├── tokens.py           # Token counting (tiktoken).
 │   ├── history.py          # Input history handling.
+│   ├── hooks.py            # External pre/post tool hooks (Claude Code protocol).
 │   ├── config.py           # Configuration loading and handling.
 │   ├── console.py          # Rich console output with themed formatting.
 │   ├── output.py           # Output adapter protocol (REPL, IPC).
@@ -33,6 +36,7 @@ wisemonkey/
 │   ├── memory.py           # Session memory, paste file creation.
 │   ├── router.py           # API router implementation for OpenAI, Ollama, and Anthropic.
 │   ├── skills.py           # Skill loading and management.
+│   ├── subagent.py         # Sub-agent identity, delegation and session housekeeping.
 │   ├── tools.py            # Tool definitions.
 │   ├── update.py           # Update management.
 │   ├── utils.py            # Utility functions.
@@ -40,10 +44,10 @@ wisemonkey/
 ├── tools/                  # Tool implementations available to the model.
 │   ├── basic.py            # Basic and example tools.
 │   ├── files.py            # File read/write tools.
+│   ├── images.py           # read_image and screenshot (base64, user-confirmed).
 │   ├── jobs.py              # Background commands: spawn / poll_job / kill_job.
 │   ├── memory.py            # search_knowledge tool.
 │   ├── network.py          # URL fetching.
-│   ├── screenshot.py       # Screen capture tool (base64 JPEG, user-confirmed).
 │   ├── subagent.py         # delegate_task / delegate_tasks: run a sub-agent process.
 │   ├── terminal.py         # Shell command execution.
 │   └── vectorstore.py      # Vector store tool handler.
