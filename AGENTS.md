@@ -658,6 +658,16 @@ Skills are `.md` files with YAML frontmatter (`name`, `description`). The body i
 
 Sessions are directories under `~/.local/share/wisemonkey/sessions/`. Each session has its own memory, chat history, and vector store. Session name defaults to `default`.
 
+### Sub-agent processes (`agent/subagent.py`)
+
+A sub-agent is a **separate `wmk` process**, not a second `Core`: `wmk -p <brief> <parent>::task-N --sub --parent <parent>`. The process boundary is the whole point — `Memory` is a singleton and `set_output()` is global, so an in-process child would share the parent's chat history and print into its footer.
+
+- The flags are hidden (`help=argparse.SUPPRESS`). There is no capability to withhold (`-p` already runs a turn unattended); what is guarded is *behaviour*, so the limits are real: `--sub` requires `-p`, refuses `--server`, and the **depth check runs in the child** (`WM_SUBAGENT_DEPTH`, incremented on each spawn) against `model.sub.max_depth` — a parent cannot talk past it. `--sub` also re-exports the role, so a grandchild inherits it without the parent passing anything.
+- The child reads `model.sub` (`Core(section=...)` → `ModelRouter(section=...)`), which falls back to `model.main` when the block is absent, and writes to its own sibling session (`parent::task-N`, never a subdirectory of the parent — `_is_within_session()` trusts everything under a session dir).
+- The session is marked in `.session-metadata` (`role: sub`, `parent`, `depth`), so listing is by provenance rather than by name pattern. `/subagents` lists them, `/subagents-clean [N|all]` prunes them (default `model.sub.retain_sessions`), and neither ever touches a user session.
+- The result comes back through `--result-file PATH`, written atomically in a `finally` so even a crash leaves the shape; `result_payload()` is `TurnResult` plus `ok`/`duration`/`session`. Stdout stays human-readable, so the parent never parses its own chrome.
+- The brief is the whole context: the child starts with an empty `chat_history` on purpose. Forking the parent's history would make the prompt unbounded and non-deterministic.
+
 ## How to Extend
 
 ### Adding a Tool

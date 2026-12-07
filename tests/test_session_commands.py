@@ -14,6 +14,7 @@ import agent.memory as memory_mod
 from agent.commands import registry
 from agent.ipc import ClientRequest, UnixTransport
 from agent.memory import Memory
+from agent.subagent import list_subagent_sessions
 from tests.conftest import reset_singletons
 
 
@@ -139,6 +140,56 @@ class TestResumeCommand(_SessionTestBase):
             assert ok is False and fragment in msg, raw
         assert self.memory.session == "default"
         assert not (self._tmpdir.parent / "etc").exists()
+
+
+class TestSubagentCommands(_SessionTestBase):
+    """/subagents lists sub-agent sessions, /subagents-clean prunes them."""
+
+    def setUp(self):
+        super().setUp()
+        # Per-key config: the shared stub answers the same value for every key.
+        values = {"model.sub.retain_sessions": 2}
+        self.core.config = SimpleNamespace(
+            get=lambda key, default=None: values.get(key, default)
+        )
+
+    def _child(self, name, parent="default", depth=1):
+        path = self._sessions / name
+        path.mkdir(parents=True, exist_ok=True)
+        (path / ".session-metadata").write_text(
+            f"created: 2026-01-01T10:00:00\nrole: sub\nparent: {parent}\n"
+            f"depth: {depth}\n"
+        )
+        return path
+
+    def test_the_listing_names_the_parent_and_the_depth(self):
+        ok, msg, _c, _m = _run("/subagents", self.core)
+        assert ok is False and "no sub-agent sessions" in msg
+        assert _run("/subagents extra", self.core)[0] is False
+
+        self._child("default::task-1")
+        self._child("deep", parent="default::task-1", depth=2)
+        ok, _msg, content, _md = _run("/subagents", self.core)
+        assert ok
+        assert "default::task-1" in content and "deep" in content
+        assert "2 sub-agent session(s)" in content
+
+    def test_cleaning_honours_the_config_count_and_spares_the_users_session(self):
+        mine = self._make_session("default", messages=3)
+        for index in range(4):
+            self._child(f"default::task-{index}")
+
+        # No argument: model.sub.retain_sessions (2) wins over the default 10.
+        ok, _msg, content, _md = _run("/subagents-clean", self.core)
+        assert ok and "Removed 2" in content
+        assert len(list_subagent_sessions()) == 2
+        assert _run("/subagents-clean 2", self.core)[1].startswith("nothing to clean")
+        for bad in ("nope", "-1", "1 2"):
+            assert _run(f"/subagents-clean {bad}", self.core)[0] is False, bad
+
+        assert _run("/subagents-clean all", self.core)[0] is True
+        assert list_subagent_sessions() == []
+        assert mine.is_dir() and (mine / "chat_history.json").is_file()
 
 
 class TestResumeRefusedInRemoteMode(unittest.TestCase):

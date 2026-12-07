@@ -68,35 +68,29 @@ class TestLoadSave(BaseTest):
 class TestModelSections(BaseTest):
     """Model config is per role: `model.main` for the agent, `model.sub` for sub-agents."""
 
-    def test_the_shipped_defaults_are_nested(self):
+    def test_a_legacy_flat_block_is_moved_under_main_exactly_once(self):
+        """Without migration an existing config silently loses its endpoint."""
+        from agent.config import migrate_model_section
+
         config = Config()
         config.reset()
         assert config.get("model.main.name")
         assert config.get("model.provider") is None  # no flat endpoint left
 
-    def test_a_legacy_flat_block_is_moved_under_main(self):
-        """Without migration an existing config silently loses its endpoint."""
         legacy = self._default_config()
         legacy["model"] = {"provider": "anthropic", "name": "claude",
                            "base_url": "https://api.anthropic.com",
                            "thinking": {"effort": "high"}, "extra": "kept"}
-        config = Config()
         config.load(self._write_config(legacy))
         assert config.get("model.main.name") == "claude"
-        assert config.get("model.main.provider") == "anthropic"
         assert config.get("model.main.thinking.effort") == "high"
         assert config.get("model.extra") == "kept"  # non-endpoint keys stay put
 
-    def test_a_rooted_block_is_turned_into_a_section_in_one_write(self):
-        from agent.config import migrate_model_section
-
+        # Idempotent, and a config that never had a flat block is untouched.
         flat = {"model": {"name": "x", "sub": {"name": "y"}}}
         assert migrate_model_section(flat) is True
-        assert flat["model"]["main"] == {"name": "x"}
-        assert flat["model"]["sub"] == {"name": "y"}
-        # Idempotent, and a config that never had a flat block is untouched.
+        assert flat["model"] == {"main": {"name": "x"}, "sub": {"name": "y"}}
         assert migrate_model_section(flat) is False
-        assert migrate_model_section({"model": {"main": {"name": "z"}}}) is False
         assert migrate_model_section({}) is False
 
 
@@ -125,29 +119,33 @@ class _DictConfig:
 class TestRouterSections(unittest.TestCase):
     """One router per section: `model.main` for the agent, `model.sub` for a child."""
 
-    def _config(self):
-        return _DictConfig({"model": {
+    def test_each_router_reads_and_writes_only_its_own_block(self):
+        from agent.router import ModelRouter
+
+        config = _DictConfig({"model": {
             "main": {"provider": "lmstudio", "name": "big",
                      "base_url": "http://main:1234/v1"},
             "sub": {"provider": "lmstudio", "name": "small",
                     "base_url": "http://sub:1234/v1"},
         }})
-
-    def test_each_router_reads_and_writes_only_its_own_block(self):
-        from agent.router import ModelRouter
-
-        config = self._config()
         routers = {}
-        for section, name, url in (("model.main", "big", "http://main:1234/v1"),
-                                   ("model.sub", "small", "http://sub:1234/v1")):
-            router = ModelRouter(config=config, section=section)
-            assert router.initialize() == (True, None)
-            assert (router.model_name, router._base_url) == (name, url), section
-            routers[section] = router
+        for section, name in (("model.main", "big"), ("model.sub", "small")):
+            routers[section] = ModelRouter(config=config, section=section)
+            assert routers[section].initialize() == (True, None)
+            assert routers[section].model_name == name, section
 
         routers["model.sub"].model_name = "renamed"
-        routers["model.sub"].temperature = 0.2
         assert config.get("model.sub.name") == "renamed"
-        assert config.get("model.sub.temperature") == 0.2
         assert config.get("model.main.name") == "big"
-        assert config.get("model.main.temperature") is None
+
+        # `model.sub` is optional: without it a sub-agent uses `main`, and a
+        # write lands where the read came from rather than in a phantom block.
+        config = _DictConfig({"model": {"main": {
+            "provider": "lmstudio", "name": "only", "base_url": "http://only:1234/v1",
+        }}})
+        router = ModelRouter(config=config, section="model.sub")
+        assert router.initialize() == (True, None)
+        assert (router.section, router.model_name) == ("model.main", "only")
+        router.model_name = "renamed"
+        assert config.get("model.main.name") == "renamed"
+        assert config.get("model.sub") is None

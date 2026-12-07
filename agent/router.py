@@ -331,12 +331,21 @@ class ModelRouter:
         models = router.list_models()
     """
 
+    @property
+    def section(self) -> str:
+        """The config block this router reads (``model.sub`` inherits ``main``)."""
+        if self._section_name != MODEL_SECTION and self.config.get(
+            self._section_name
+        ) is None:
+            return MODEL_SECTION
+        return self._section_name
+
     def __init__(self, config=None, session=None, section: str = MODEL_SECTION):
         self.config = config or get_config()
         self.session = session
-        # The config block this router reads. A sub-agent router passes
-        # "model.sub" and needs no other change.
-        self.section = section
+        # The block requested at construction; `section` resolves it, so an
+        # absent `model.sub` falls back to `model.main` instead of failing.
+        self._section_name = section
         self.provider: Provider = Provider.GENERIC
 
         # SDK clients \u2014 only the one matching self.provider will be created

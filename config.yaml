@@ -59,13 +59,17 @@ model:
   #   name: qwen/qwen3.6-8b
   #   base_url: http://127.0.0.1:1234/v1
   #   temperature: 0.3
-  #   # Limits for delegated work
-  #   max_turns: 15
-  #   # Tools a sub-agent may use; empty means every tool except delegation
-  #   tools: [read_file, search_content, patch_file]
+  #   api_key_env: OPENROUTER_API_KEY
   #   thinking:
   #     effort: low
   #     display: False
+  #   # How deep delegation may nest (1 = a sub-agent may not spawn another).
+  #   max_depth: 2
+  #   # How many sub-agent sessions /subagents-clean keeps when given no count.
+  #   retain_sessions: 10
+  #   # Sub-agent sessions live in their own sibling directories
+  #   # (<parent>::task-N). List them with /subagents, prune with
+  #   # /subagents-clean [N|all].
 
 # Embedding model
 embedding:

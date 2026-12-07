@@ -93,8 +93,12 @@ PASTE_THRESHOLD = 1500
 
 
 class Agent:
-    def __init__(self, config_path=None, session="default"):
+    def __init__(self, config_path=None, session="default", section: str | None = None):
         self.session = session
+        # `model.main` normally, `model.sub` in a sub-agent process.
+        self.section = section or MODEL_SECTION
+        # The last one-shot turn's outcome, for `--result-file` (agent.subagent).
+        self.last_turn_result = None
         self.spinner_prompt = None
         self.spinner_thinking = None
         # Set by `_reasoning_start`; read by `_reasoning_stop` to place the
@@ -192,7 +196,7 @@ class Agent:
             self._events_running = False
             return
 
-        self.core = Core(config_path, session)
+        self.core = Core(config_path, session, section=self.section)
         # Event emitter (phase 1 of the client/server split): core callbacks
         # are translated into IPC events on a loopback transport and dispatched
         # by an event pump running on a background thread.
@@ -1456,6 +1460,7 @@ class Agent:
                 tool_result_callback=self.emitter.tool_result,
             )
             response = result.response
+            self.last_turn_result = result
             self._md_stream_stop()
             self.output.newline()
 
@@ -1532,6 +1537,7 @@ class Agent:
             self._md_stream_start()
             end = remote.prompt(text=user_input, on_event=self._handle_event)
             response = end.response
+            self.last_turn_result = end
             self._md_stream_stop()
             self.output.newline()
             if not end.cancelled:

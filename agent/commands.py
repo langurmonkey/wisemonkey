@@ -445,6 +445,97 @@ def _cmd_sessions(
 
 
 @cmd(
+    "/subagents",
+    "List the sessions that sub-agents created",
+    aliases=["/subsessions"],
+    examples=[("/subagents", "Show every sub-agent session and who spawned it")],
+    category="Session",
+)
+def _cmd_subagents(
+    core, params, output: OutputAdapter | None = None
+) -> tuple[bool, str | None, str | None, str | None]:
+    if params:
+        return False, no_params_error, None, None
+
+    from agent.subagent import list_subagent_sessions
+    from agent.utils import contractuser
+
+    sessions = list_subagent_sessions()
+    if not sessions:
+        return False, "no sub-agent sessions found", None, None
+
+    name_width = max(6, max(len(s["name"]) for s in sessions))
+    parent_width = max(6, max(len(s.get("parent") or "-") for s in sessions))
+    header = (
+        f"  {'Name':<{name_width}}  {'Parent':<{parent_width}}  {'Depth':>5}  "
+        f"{'Messages':>8}  Location"
+    )
+    lines = [f"[dim]{header}[/dim]"]
+    for info in sessions:
+        lines.append(
+            f"  {info['name']:<{name_width}}  "
+            f"{(info.get('parent') or '-')!s:<{parent_width}}  "
+            f"{info.get('depth', 0):>5}  {info['messages']:>8}  "
+            f"[dim]{contractuser(info['dir'])}[/dim]"
+        )
+    lines.append("")
+    lines.append(
+        f"[dim]{len(sessions)} sub-agent session(s). "
+        f"Clean up with [/dim][accent]/subagents-clean[/accent]"
+    )
+    return True, None, "\n".join(lines), None
+
+
+@cmd(
+    "/subagents-clean",
+    "Delete old sub-agent sessions, keeping the newest N",
+    aliases=["/subsessions-clean"],
+    examples=[
+        ("/subagents-clean", "Keep the newest model.sub.retain_sessions (10)"),
+        ("/subagents-clean 3", "Keep the three most recent"),
+        ("/subagents-clean all", "Delete every sub-agent session"),
+    ],
+    category="Session",
+)
+def _cmd_subagents_clean(
+    core, params, output: OutputAdapter | None = None
+) -> tuple[bool, str | None, str | None, str | None]:
+    from agent.subagent import DEFAULT_RETAIN, prune_subagent_sessions
+
+    if len(params) > 1:
+        return False, "too many parameters: /subagents-clean takes at most one", None, None
+
+    keep = int(core.config.get("model.sub.retain_sessions", DEFAULT_RETAIN) or DEFAULT_RETAIN)
+    if params:
+        token = params[0].lower()
+        if token in ("all", "*"):
+            keep = -1
+        else:
+            try:
+                keep = int(token)
+            except ValueError:
+                return (
+                    False,
+                    f"invalid count: {params[0]!r} (a number, or 'all')",
+                    None,
+                    None,
+                )
+            if keep < 0:
+                return False, "the count must be non-negative (use 'all' to wipe)", None, None
+
+    removed = prune_subagent_sessions(keep)
+    if not removed:
+        return True, f"nothing to clean (keeping the newest {keep})", None, None
+    listed = "\n".join(f"- {name}" for name in removed)
+    return (
+        True,
+        None,
+        f"Removed {len(removed)} sub-agent session(s), keeping the newest {keep}:\n{listed}",
+        None,
+    )
+
+
+@cmd(
     "/resume",
     "Switch to another session, keeping this process running",
     examples=[

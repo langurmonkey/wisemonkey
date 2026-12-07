@@ -99,10 +99,14 @@ class Core:
     # `/edit` use this to hand a prompt back. The frontend clears it after use.
     pending_prompt: str | None = None
 
-    def __init__(self, config_path=None, session='default', full_startup=True):
+    def __init__(self, config_path=None, session='default', full_startup=True,
+                 section: str | None = None):
         self.config = get_config()
         self.config.load(config_path)
         self.session = session
+        # Which `model.*` block this agent reads: `model.main` for the agent
+        # the user runs, `model.sub` for a sub-agent process.
+        self.section = section or MODEL_SECTION
         # External tool hooks (agent.hooks), parsed lazily from the config and
         # cached: see _hook_groups() and agent/hooks.py.
         self._hooks = None
@@ -178,7 +182,10 @@ class Core:
         self.mcp.start_all()
 
     def initialize_router(self):
-        self.router = ModelRouter(self.config, session=self.session)
+        # `getattr`: a Core built through __new__ (tests, harnesses) never ran
+        # __init__, so the section is not there to read.
+        section = getattr(self, "section", MODEL_SECTION)
+        self.router = ModelRouter(self.config, session=self.session, section=section)
         return self.router.initialize()
 
     def reload_config(self) -> tuple[bool, str | None]:

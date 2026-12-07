@@ -179,6 +179,10 @@ def session_info(session_dir: Path) -> dict:
         "created": None,
         "accessed": None,
         "messages": 0,
+        # "main" for the user's own sessions, "sub" for a sub-agent's (see
+        # agent/subagent.py). Listing never has to guess from the name.
+        "role": "main",
+        "parent": None,
     }
 
     metadata_file = session_dir / SESSION_METADATA_FILE
@@ -196,6 +200,12 @@ def session_info(session_dir: Path) -> dict:
             info[key] = datetime.datetime.fromisoformat(raw[key])
         except (KeyError, TypeError, ValueError):
             info[key] = None
+    info["role"] = raw.get("role") or "main"
+    info["parent"] = raw.get("parent") or None
+    try:
+        info["depth"] = int(raw.get("depth") or 0)
+    except (TypeError, ValueError):
+        info["depth"] = 0
 
     if info["accessed"] is None:
         try:
@@ -232,12 +242,23 @@ def list_sessions() -> list[dict]:
 
     sessions.sort(
         key=lambda s: (
-            s["accessed"] or s["created"] or datetime.datetime.min,
+            _naive(s["accessed"] or s["created"]),
             s["name"],
         ),
         reverse=True,
     )
     return sessions
+
+
+def _naive(when: datetime.datetime | None) -> datetime.datetime:
+    """Drop the timezone so metadata timestamps and mtime fallbacks compare.
+
+    A session with metadata reports a naive timestamp; one without falls back
+    to the directory mtime, which is aware. Sorting a mixed list raises.
+    """
+    if when is None:
+        return datetime.datetime.min
+    return when.replace(tzinfo=None) if when.tzinfo else when
 
 # Default maximum number of characters kept per tool result when formatting
 # chat history for the system prompt. 0 means "no truncation".
