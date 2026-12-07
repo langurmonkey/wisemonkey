@@ -315,6 +315,9 @@ def main():
 
         assert sub_depth is not None
         subagent.export(sub_depth, args.parent)
+        # The depth check would refuse a delegation anyway; a tool the model
+        # cannot see is one it will not spend a turn on.
+        subagent.strip_delegate_tools()
         subagent.mark_session(agent.core.memory, args.parent, sub_depth)
 
     # One-shot prompt mode

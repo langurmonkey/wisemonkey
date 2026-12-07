@@ -381,6 +381,37 @@ def _cmd_notes_add(
 
 
 @cmd(
+    "/subagent",
+    "Run a task on a sub-agent and wait for its answer",
+    aliases=["/delegate"],
+    examples=[
+        ("/subagent Summarise @tools/ in one paragraph", "Files expand as usual"),
+        ("/subagent Count the test functions in @tests/", "Synchronous: waits"),
+    ],
+    category="Session",
+)
+def _cmd_subagent(
+    core, params, output: OutputAdapter | None = None
+) -> tuple[bool, str | None, str | None, str | None]:
+    if not params:
+        return (
+            False,
+            "usage: /subagent <task> (use @path to attach files)",
+            None,
+            None,
+        )
+
+    from agent.subagent import delegate
+
+    task = " ".join(params)
+    parent = str(getattr(core.memory, "session", "default"))
+    payload = delegate([{"task": task}], parent=parent)[0]
+    if not payload.get("ok"):
+        return False, payload.get("error") or "the sub-agent did not finish", None, None
+    return True, None, payload.get("response", ""), None
+
+
+@cmd(
     "/sessions",
     "List all sessions with their size and last access",
     aliases=["/session-ls", "/session-list", "/sessions-list"],

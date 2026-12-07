@@ -27,6 +27,8 @@ class _Adapter(unittest.TestCase):
             mock.patch.object(keys, "_protocol_pushed", False),
             mock.patch.object(keys, "_legacy_encoding_depth", 0),
             mock.patch("agent.output.ensure_readline", return_value=True),
+            # No tty in the test runner: the prompts would otherwise refuse.
+            mock.patch("agent.output.interactive", return_value=True),
         ]
         for p in patches:
             p.start()
@@ -91,6 +93,24 @@ class TestReadlineBackedPrompts(_Adapter):
         gp.assert_called_once()
         inp.assert_not_called()
         self.assertEqual(value, "s3cret")
+
+
+class TestNoTerminalToAsk(unittest.TestCase):
+    """A one-shot run or a sub-agent has nobody to answer: deny, never block."""
+
+    def test_confirm_denies_and_a_string_falls_back_to_its_default(self):
+        ui = RichOutputAdapter.__new__(RichOutputAdapter)
+        ui._steer = None
+        ui._footer = mock.Mock(active=False)
+        ui._console = mock.Mock()
+        with mock.patch("agent.output.interactive", return_value=False), \
+                mock.patch("agent.output.ensure_readline") as ensure, \
+                mock.patch("agent.output._ReadlineConfirm") as confirm:
+            self.assertFalse(ui.ask_confirm("Allow?", default=True))
+            self.assertEqual(ui.ask_string("Name", default="dflt"), "dflt")
+        ensure.assert_not_called()
+        confirm.ask.assert_not_called()  # no prompt was ever issued
+        ui._console.print.assert_called()  # the decline is announced, not silent
 
 
 class TestRunSubprocess(_Adapter):

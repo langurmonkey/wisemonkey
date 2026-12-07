@@ -94,6 +94,23 @@ class TestModelSections(BaseTest):
         assert migrate_model_section({}) is False
 
 
+class TestSessionConfigFallback(BaseTest):
+    """A session with no config.yaml of its own keeps the file that was chosen."""
+
+    def test_load_for_session_does_not_fall_back_to_the_global_config(self):
+        from unittest import mock
+
+        config = Config()
+        path = self._write_config(self._default_config())
+        config.load(str(path))
+        # `wmk -c other.yaml` used to be discarded here, so the run silently
+        # used the user's global config instead.
+        with mock.patch("agent.config._ensure_base_config") as global_config:
+            config.load_for_session("no-such-session-xyz")
+        global_config.assert_not_called()
+        assert config.config_path == path
+
+
 class _DictConfig:
     """A real dict with the Config accessors, for router section tests."""
 

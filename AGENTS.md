@@ -44,6 +44,7 @@ wisemonkey/
 │   ├── memory.py            # search_knowledge tool.
 │   ├── network.py          # URL fetching.
 │   ├── screenshot.py       # Screen capture tool (base64 JPEG, user-confirmed).
+│   ├── subagent.py         # delegate_task / delegate_tasks: run a sub-agent process.
 │   ├── terminal.py         # Shell command execution.
 │   └── vectorstore.py      # Vector store tool handler.
 ├── skills/                 # Skill definitions. Add new skills here.
@@ -483,6 +484,13 @@ identically in the REPL and the IPC/daemon path), never a bare
   child keeps the inherited `TMPDIR`.
 - **`fetch_url` / `web_search`** always prompt, because every call leaves the
   machine.
+- **With no terminal, a question is a denial.** `agent.output.interactive()` is
+  False when stdin is not a tty — a `-p` one-shot run, a sub-agent — and
+  `ask_confirm` then returns False and says so instead of blocking on a prompt
+  nobody can see (it used to raise `EOFError` out of the middle of a turn,
+  which killed a sub-agent whose tool touched an outside path). `agent.unsafe`
+  is the opt-out: the tools skip the ask entirely. `ask_string` returns its
+  default on the same rule.
 - **The opt-out is one flag**: `agent.unsafe` (`/unsafe`) skips all of these, so
   unattended runs stay possible. `run_command` additionally honours the internal
   `_skip_confirmation` argument, which `spawn` uses.
@@ -667,6 +675,10 @@ A sub-agent is a **separate `wmk` process**, not a second `Core`: `wmk -p <brief
 - The session is marked in `.session-metadata` (`role: sub`, `parent`, `depth`), so listing is by provenance rather than by name pattern. `/subagents` lists them, `/subagents-clean [N|all]` prunes them (default `model.sub.retain_sessions`), and neither ever touches a user session.
 - The result comes back through `--result-file PATH`, written atomically in a `finally` so even a crash leaves the shape; `result_payload()` is `TurnResult` plus `ok`/`duration`/`session`. Stdout stays human-readable, so the parent never parses its own chrome.
 - The brief is the whole context: the child starts with an empty `chat_history` on purpose. Forking the parent's history would make the prompt unbounded and non-deterministic.
+- **How a child is started.** `delegate_task(task, context_files, constraints)` / `delegate_tasks(tasks)` (`tools/subagent.py`) call `subagent.delegate()`, which starts every child at once and awaits them in order — synchronous by design, so a batch costs one wait rather than the sum. `delegate_tasks` is the fan-out: independent tasks only. `/subagent <task>` runs the same function for a human, between turns.
+- Context is the **brief**, not a transcript: `compose_brief()` joins the task, the caller's constraints and `@path` references, which the child expands itself through the ordinary `@file` path (capped per file). Nothing else travels.
+- **A child cannot delegate.** `strip_delegate_tools()` pops the delegation tools from the registry in `--sub` (braces), on top of the depth check (belt), which does run in the child so a parent cannot talk past it. `model.sub.max_depth` defaults to **1** — a sub-agent may not spawn another; `0` removes the limit. `model.sub.timeout` (600 s) is the per-task deadline, enforced by killing the child's process group.
+- A failed child is a tool **error** (`{"error": …}` plus any partial answer), never a success the model may trust: exit code is the fast signal, the result file the detail, and a missing file means the child never reached its `finally`.
 
 ## How to Extend
 

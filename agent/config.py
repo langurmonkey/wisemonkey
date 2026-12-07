@@ -166,6 +166,11 @@ class Config:
         
         if session_config_path.exists():
             self.load(str(session_config_path))
+        elif self._config_path is not None:
+            # Keep the file that was chosen explicitly (`-c`, `/config`).
+            # Falling back to the global config here silently discarded it, so
+            # `wmk -c other.yaml` ran on the default one.
+            self.load(self._config_path)
         else:
             # Fall back to global config
             self.load()

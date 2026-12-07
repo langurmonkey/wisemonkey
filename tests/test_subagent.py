@@ -153,3 +153,58 @@ class TestHiddenCliFlags(unittest.TestCase):
         help_text = parser.format_help()
         for flag in ("--sub", "--parent", "--depth", "--result-file"):
             assert flag not in help_text, flag
+
+
+class TestDelegation(BaseTest):
+    """The brief, the session name, and the tools a child must not have."""
+
+    def test_the_brief_carries_the_task_the_limits_and_the_file_references(self):
+        from agent.subagent import compose_brief
+
+        assert compose_brief("Do it") == "Do it"
+        brief = compose_brief("Do it", "no y", ["a.py", "src/"])
+        assert brief.startswith("Do it")
+        assert "no y" in brief and "@a.py @src/" in brief
+
+        # Siblings of the parent, one past the highest task number in use.
+        from agent import memory as memory_mod
+        from agent.subagent import next_task_session
+
+        root = self._tmpdir / "sessions"
+        root.mkdir()
+        saved = memory_mod.SESSIONS_DIR
+        memory_mod.SESSIONS_DIR = root
+        self.addCleanup(setattr, memory_mod, "SESSIONS_DIR", saved)
+        assert next_task_session("p") == "p::task-1"
+        for name in ("p::task-1", "p::task-7", "other::task-9"):
+            (root / name).mkdir()
+        assert next_task_session("p") == "p::task-8"
+
+    def test_a_child_cannot_delegate_and_a_deep_one_is_refused(self):
+        from unittest import mock
+
+        from agent import subagent
+        from agent.config import Config
+        from agent.tools import discover_tools, get_registry
+
+        discover_tools()
+        self.assertIn("delegate_task", get_registry())
+        saved = {n: get_registry()[n] for n in subagent.DELEGATE_TOOLS}
+        self.addCleanup(lambda: get_registry().update(saved))
+        assert set(subagent.strip_delegate_tools()) == {
+            "delegate_task", "delegate_tasks"
+        }
+        assert "delegate_task" not in get_registry()
+        discover_tools()  # a re-discovery must not resurrect them mid-run
+        assert "delegate_task" not in get_registry()
+
+        # The depth guard lives in the child, so the parent's tool refuses
+        # before spawning anything when the limit is already reached.
+        config = Config()
+        with mock.patch.object(config, "get", side_effect=lambda k, d=None: (
+            1 if k == "model.sub.max_depth" else d
+        )), mock.patch.dict("os.environ", {subagent.DEPTH_ENV: "1"}), \
+                mock.patch("subprocess.Popen") as popen:
+            out = subagent.delegate([{"task": "x"}], parent="p")
+        popen.assert_not_called()
+        assert out[0]["ok"] is False and "depth limit" in out[0]["error"]

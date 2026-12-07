@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Protocol
@@ -151,6 +152,20 @@ class _ReadlineFloatPrompt(_ReadlinePromptMixin, FloatPrompt):
 
 class _ReadlineConfirm(_ReadlinePromptMixin, Confirm):
     pass
+
+
+def interactive() -> bool:
+    """Whether a human can answer a prompt: stdin must be a terminal.
+
+    A one-shot run (``wmk -p``) and a sub-agent both have nobody at the
+    keyboard; asking anyway blocked on a prompt nobody could see, or died with
+    ``EOFError`` -- a sub-agent that touched an outside path was killed
+    mid-turn by its own question. Denying is the only answer that cannot hang.
+    """
+    try:
+        return bool(sys.stdin and sys.stdin.isatty())
+    except (AttributeError, ValueError):
+        return False
 
 
 def _plain_text(markup: str) -> str:
@@ -547,6 +562,8 @@ class RichOutputAdapter(OutputAdapter):
         answer = self._ask_steered("string", message, default)
         if answer is not None:
             return answer
+        if not interactive():
+            return default
         ensure_readline()
         with self.steer_paused(), legacy_key_encoding():
             return _ReadlinePrompt.ask(message, default=default, console=console)
@@ -578,6 +595,10 @@ class RichOutputAdapter(OutputAdapter):
         answer = self._ask_steered("confirm", message, default)
         if answer is not None:
             return answer == "yes"
+        if not interactive():
+            # Deny rather than block: `agent.unsafe` is the opt-out.
+            self.err(f"{_plain_text(message)} - declined, no terminal to ask on")
+            return False
         ensure_readline()
         with self.steer_paused(), legacy_key_encoding():
             return _ReadlineConfirm.ask(message, default=default, console=console)

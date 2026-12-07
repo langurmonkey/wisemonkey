@@ -63,8 +63,11 @@ model:
   #   thinking:
   #     effort: low
   #     display: False
-  #   # How deep delegation may nest (1 = a sub-agent may not spawn another).
-  #   max_depth: 2
+  #   # How deep delegation may nest. 1 (the default) means a sub-agent cannot
+  #   # delegate further; 0 removes the limit.
+  #   max_depth: 1
+  #   # Seconds a delegated task may run before its process group is killed.
+  #   timeout: 600
   #   # How many sub-agent sessions /subagents-clean keeps when given no count.
   #   retain_sessions: 10
   #   # Sub-agent sessions live in their own sibling directories
