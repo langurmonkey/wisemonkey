@@ -81,9 +81,15 @@ def build_parser(pkg_name: str, pkg_summary: str, pkg_version: str) -> argparse.
         help="Run a single prompt non-interactively, print the answer and exit",
     )
     parser.add_argument(
+        "-d",
+        "--daemon",
         "--server",
+        dest="server",
         action="store_true",
-        help="Run as a server process owning the session (client/server mode)",
+        help=(
+            "Run this session's server as a daemon (client/server mode). "
+            "Required for heartbeats, which are scheduled inside the daemon"
+        ),
     )
     parser.add_argument(
         "-ls",
@@ -331,6 +337,11 @@ def main():
             _write_subagent_result(args, agent, time.monotonic() - started)
             sys.exit(1)
         _write_subagent_result(args, agent, time.monotonic() - started)
+        # A one-shot turn can fail without raising (the turn handler prints the
+        # error and returns), so the exit code has to be set from the outcome:
+        # an unattended run that reported an error is not a successful one.
+        if agent.last_turn_error:
+            sys.exit(1)
         return
 
     # Interactive mode

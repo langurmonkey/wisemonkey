@@ -301,8 +301,8 @@ def _log_tail(path: Path, limit: int = 1200) -> str:
     return text[-limit:]
 
 
-def _kill_group(handle: dict, grace: float = 5.0) -> None:
-    """SIGTERM the child's process group; SIGKILL if it refuses.
+def kill_process_group(popen, grace: float = 5.0) -> None:
+    """SIGTERM a child's own process group; SIGKILL if it refuses.
 
     The child was started with `start_new_session=True`, so the group is its
     own and killing it takes a shell wrapper's grandchildren with it.
@@ -310,7 +310,6 @@ def _kill_group(handle: dict, grace: float = 5.0) -> None:
     import signal
     import subprocess
 
-    popen = handle.get("popen")
     if popen is None or popen.poll() is not None:
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -323,6 +322,11 @@ def _kill_group(handle: dict, grace: float = 5.0) -> None:
             return
         except subprocess.TimeoutExpired:
             continue
+
+
+def _kill_group(handle: dict, grace: float = 5.0) -> None:
+    """Kill the process group of a delegation handle."""
+    kill_process_group(handle.get("popen"), grace)
 
 
 def _finish(handle: dict) -> dict:

@@ -159,6 +159,40 @@ agent:
   footer_debug_bytes: false
   # Enable vi mode input
   vi_mode: false
+  # Periodic background runs ("the heartbeat"). A beat is a separate `wmk -p`
+  # process aimed at its own session, so it keeps its own chat history, notes
+  # and vector store, and never touches the session you are typing into.
+  # Beats are scheduled inside a daemon, so they run only under `wmk -d` (or
+  # `--server`); in a one-shot or plain interactive session this block is
+  # ignored. Inspect and change it at runtime with `/heartbeat`.
+  heartbeat:
+    # Off by default: a scheduled turn spends tokens without being asked.
+    enabled: false
+    # One interval: 30s, 15m, 2h, 1d, or a bare number of seconds.
+    every: 30m
+    # What the beat is told to do. Inline with `prompt`, or point `prompt_file`
+    # at a markdown file (re-read on every beat, so editing it takes effect
+    # without restarting the daemon).
+    prompt: ""
+    prompt_file: ""
+    # Session the beats run in. Empty means "<session>::heartbeat".
+    session: ""
+    # notify: one dim line in the attached REPL when a beat finishes.
+    # quiet:  log only. (There is no "stream": the beat is another process, so
+    # its output cannot be streamed into a terminal the REPL owns.)
+    mode: notify
+    # skip: drop a beat that comes due while a turn is in progress.
+    # run:  let it run anyway (it is a separate process).
+    on_busy: skip
+    # Run the first beat immediately when the daemon starts.
+    run_on_start: false
+    # Stop after this many beats. 0 = unlimited.
+    max_runs: 0
+    # Seconds a beat may run before its process group is killed.
+    timeout: 900
+    # true: a beat sees its own previous beats in its chat window
+    # ("what changed since last time"). false: it starts empty each time.
+    keep_history: true
   # External tool hooks, compatible with the Claude Code / Codex hook protocol
   # (and therefore with `dcg`, the destructive command guard: point `command`
   # at the installed dcg binary and it works unchanged). Hooks run around every

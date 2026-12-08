@@ -92,7 +92,7 @@ Phase 0 of the client/server split (see the `CLIENT_SERVER` session plan). Defin
 
 Phase 2/3 of the client/server split. The **server owns the session authoritatively**: `Core`, `ChatMemory`, profile/notes, vector store, tool execution, and persistence all live in the daemon process.
 
-- `wmk --server [session]` runs the daemon: binds a UDS at `$XDG_RUNTIME_DIR/wisemonkey/$SESSION.sock`, serves requests until stopped.
+- `wmk -d [session]` (`--daemon`, legacy spelling `--server`) runs the daemon: binds a UDS at `$XDG_RUNTIME_DIR/wisemonkey/$SESSION.sock`, serves requests until stopped.
 - Clients (REPL `agent.py`) try `ServerConnection.connect(session, spawn=False)` at startup. On success they run as thin remote clients (turns via `remote.prompt`, commands via `remote.command`, cancel via `remote.cancel`, memory stats via `MEMORY_STATS`); on failure they fall back to local mode (in-process `Core` + loopback emitter).
 - `ServerConnection` uses a **single reader thread** that dispatches all incoming messages: replies → per-request queues, events → the current turn's `on_event`, server requests → RPC handlers. Never `recv()` from multiple threads.
 - Client requests: `PROMPT`, `COMMAND`, `CANCEL`, `PING`, `MEMORY_STATS`, `RECORD` (records a client-side exchange, e.g. a locally run `!` shell command, into the server's chat history), `SHUTDOWN`.
@@ -566,6 +566,54 @@ unchanged: the config is a generic command runner, not a `dcg` integration.
   real thing. Verified against dcg v0.15.3: a `Bash` payload with no `turn_id`
   is classified Claude-compatible, so a destructive command returns the
   structured `hookSpecificOutput` denial on exit 0 and a safe one is silent.
+
+### Heartbeats (`agent/heartbeat.py`)
+
+A heartbeat runs a configured prompt on an interval. It is scheduled by a
+daemon thread inside `wmk -d` -- the only process that outlives the interval --
+and each beat is a **separate `wmk -p` process** in session
+`<session>::heartbeat`.
+
+The process boundary is not a convenience, it is the design:
+
+- **`Memory` is a singleton.** A second session cannot live inside one process
+  without swapping the shared instance's chat history around a beat, which works
+  until the first exception leaves it swapped.
+- **A turn while nobody is watching is a second writer on fd 1.** The terminal
+  belongs to the idle `prompt_toolkit` prompt between turns; a turn started in
+  the daemon would contend with it for the cursor, which is the invariant the
+  whole footer design protects.
+- **Unattended means deny.** `agent.output.interactive()` is False under `-p`,
+  so a tool that wants permission is refused rather than asking a human who is
+  not expecting the question. The daemon's client would have answered it, on a
+  prompt the user never opened.
+
+The cost is that a beat does not see the user's session: its own directory means
+its own notes, chat history and vector store. That isolation is also what keeps
+beats out of the user's rolling chat window.
+
+Scheduling is a monotonic deadline (`next_at`) recomputed **from now** after
+each beat, so a laptop that slept for ten hours produces one beat on wake rather
+than one per missed tick. The loop wakes every `POLL` (0.5 s) and re-reads
+`agent.heartbeat.*` from the shared `Config` each time, which is why
+`/heartbeat on|off|every ...` takes effect without restarting the daemon and why
+`stop()` returns promptly. Everything that could hang is bounded: `timeout`
+kills the beat's process group via `subagent.kill_process_group` (the same
+group-kill the sub-agents use), and `on_busy: skip` drops a beat that comes due
+while a turn holds `_turn_lock`.
+
+`mode` is `notify` (one line in the attached REPL) or `quiet` (log only). There
+is deliberately no `stream`: the beat is another process, so its output cannot
+be streamed into a terminal the REPL owns. `notify` is delivered as an
+`Event.OUTPUT` from the daemon, which the client's reader thread **queues**
+(`Agent._handle_idle_event`) instead of printing -- writing to the terminal from
+that thread would corrupt the line being typed. `Agent._flush_notices()` prints
+it at the top of the REPL loop, before the prompt takes the tty back.
+
+A beat is reported by **exit code**, so a failed turn inside `-p` had to become
+one: `_run_once_local`/`_run_once_remote` set `Agent.last_turn_error` and
+`__main__` exits 1 on it. Without that, a heartbeat whose model endpoint was
+down reported success every time.
 
 ### Chat memory accounting
 

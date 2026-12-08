@@ -161,6 +161,13 @@ class Agent:
         # the tool log (see content_callback).
         self._answer_rule_pending = False
 
+        # Unsolicited notices from the daemon (heartbeat results), queued by the
+        # reader thread and printed between prompts.
+        self._notices: list[tuple[str, str]] = []
+        # Set by a failed one-shot turn. `-p` prints the error and carries on,
+        # which used to mean a failed unattended run (a heartbeat) exited 0.
+        self.last_turn_error: str | None = None
+
         # Client/server phase 3: if a daemon server is already running for
         # this session, attach to it and run as a thin remote client. If not,
         # fall back to the local mode (Core in-process, loopback emitter).
@@ -1367,6 +1374,7 @@ class Agent:
                 except Exception as e:
                     self._cancel_all_spinners()
                     self.emitter.cancel("error")
+                    self.last_turn_error = str(e)
                     self.output.err(f"Error sending prompt: {e}")
                     # The turn's partial conversation has already been persisted
                     # by core.run_turn(), so we just continue to the next prompt.
@@ -1495,6 +1503,7 @@ class Agent:
         except Exception as e:
             self._cancel_all_spinners()
             self.emitter.cancel("error")
+            self.last_turn_error = str(e)
             self.output.err(f"Error sending prompt: {e}")
         finally:
             self._md_stream_stop()
@@ -1556,6 +1565,7 @@ class Agent:
                 self.output.newline()
         except Exception as e:
             self._cancel_all_spinners()
+            self.last_turn_error = str(e)
             self.output.err(f"Error sending prompt: {e}")
         finally:
             self._md_stream_stop()
@@ -1610,6 +1620,9 @@ class Agent:
         # questions, subprocess runs) relayed by the server.
         self._remote_stop = False
         remote.on_disconnect = self._on_server_lost
+        # Notices the daemon sends between turns (heartbeats) arrive on the
+        # reader thread; the loop below prints them.
+        remote.idle_event_handler = self._handle_idle_event
         rpc_thread = threading.Thread(
             target=self._remote_serve_requests, name="wisemonkey-rpc", daemon=True
         )
@@ -1617,6 +1630,10 @@ class Agent:
 
         try:
             while True:
+                # A beat that finished while we were idle: the reader thread
+                # could only queue it, so it is printed here, before the prompt
+                # takes the tty again.
+                self._flush_notices()
                 # A command from the previous pass (`/retry`, `/edit`) has left
                 # the prompt to re-run in _client_pending_prompt (the daemon
                 # owns the core, so it hands the text back rather than storing
@@ -1807,6 +1824,36 @@ class Agent:
         self._cancel_all_spinners()
         self.output.err("Connection to server lost (server exited or was killed).")
         self._turn_in_progress = False
+
+    # ── unsolicited notices (heartbeats) ─────────────────────────────────────
+
+    def _handle_idle_event(self, message):
+        """Collect events the daemon sends while no turn is running.
+
+        They arrive on the reader thread, which must not touch the terminal:
+        the prompt owns it between turns, and writing from here would corrupt
+        the line being typed. So the text is queued and printed by the REPL
+        loop at its next safe point (`_flush_notices`).
+        """
+        try:
+            name = Event(message.name)
+        except ValueError:
+            return
+        if name != Event.OUTPUT:
+            return
+        from agent.ipc import OutputPayload
+
+        payload = payload_as(OutputPayload, message)
+        if payload.text:
+            self._notices.append((payload.text, payload.level))
+
+    def _flush_notices(self):
+        """Print queued notices; safe only while no prompt is active."""
+        while self._notices:
+            text, level = self._notices.pop(0)
+            style = {"err": "error", "warn": "warn", "ok": "ok"}.get(level, "weak")
+            self.output.print(f"[{style}]{escape(text)}[/]")
+
 
     def _remote_serve_requests(self):
         """Answer ServerRequest RPCs from the daemon until shutdown."""

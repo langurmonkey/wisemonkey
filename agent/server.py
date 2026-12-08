@@ -6,9 +6,10 @@ domain socket. Clients connect, attach, and drive turns by sending
 and relays interactive ``ServerRequest`` prompts (confirmations, questions)
 to the client as RPCs.
 
-Run with ``wmk --server <session>``. In ephemeral mode the client spawns this
-process and kills it on exit; in daemon mode it stays up until a
-``shutdown`` request or SIGTERM.
+Run with ``wmk -d <session>`` (``--daemon``/``--server``). In ephemeral mode the
+client spawns this process and kills it on exit; in daemon mode it stays up
+until a ``shutdown`` request or SIGTERM, and is the only place a heartbeat
+(``agent/heartbeat.py``) can be scheduled.
 """
 
 from __future__ import annotations
@@ -110,6 +111,8 @@ class WisemonkeyServer:
         self._pending_rpc: dict[str, threading.Event] = {}
         self._rpc_replies: dict[str, Message] = {}
         self._rpc_lock = threading.Lock()
+        # Periodic background runs (daemon mode only, see agent/heartbeat.py).
+        self.heartbeat = None
 
     # ── lifecycle ───────────────────────────────────────────────────────────
 
@@ -128,6 +131,55 @@ class WisemonkeyServer:
         self._listen_sock.listen(1)
 
         signal.signal(signal.SIGTERM, self._on_sigterm)
+
+        self._start_heartbeat()
+
+    # ── heartbeat ────────────────────────────────────────────────────────────
+
+    def _start_heartbeat(self) -> None:
+        """Start the periodic scheduler when the config asks for one.
+
+        Beats run only here: a one-shot `-p` run or a plain interactive session
+        has no long-lived process to schedule in.
+        """
+        from agent.heartbeat import Heartbeat, parse_interval
+
+        assert self.core is not None
+        config = self.core.config
+        if not config.get("agent.heartbeat.enabled", False):
+            return
+        every = config.get("agent.heartbeat.every", "30m")
+        try:
+            parse_interval(every)
+        except ValueError as exc:
+            print(f"[heartbeat] not started: {exc}")
+            return
+        heartbeat = Heartbeat(
+            self.session,
+            config=config,
+            busy=lambda: self._turn_lock.locked(),
+            notify=self._notify_client,
+        )
+        heartbeat.start()
+        self.heartbeat = heartbeat
+        print(
+            f"[heartbeat] every {every} in session {heartbeat.beat_session()} "
+            f"-> {heartbeat.log_path()}"
+        )
+
+    def _notify_client(self, text: str, level: str = "info") -> None:
+        """Send one unsolicited line to the attached client, if there is one."""
+        from agent.ipc import Event, Message, OutputPayload
+
+        try:
+            self._send(
+                Message.event(
+                    Event.OUTPUT,
+                    OutputPayload(format="text", text=text, level=level),
+                )
+            )
+        except Exception:
+            pass  # a notification must never break the beat that sends it
 
     def _on_sigterm(self, signum, frame) -> None:
         self._shutdown.set()
@@ -157,6 +209,12 @@ class WisemonkeyServer:
 
     def cleanup(self) -> None:
         """Remove the socket file and shut the core down."""
+        if self.heartbeat is not None:
+            try:
+                self.heartbeat.stop()
+            except Exception:
+                pass
+            self.heartbeat = None
         try:
             if self._listen_sock is not None:
                 self._listen_sock.close()

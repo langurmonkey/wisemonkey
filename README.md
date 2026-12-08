@@ -447,13 +447,13 @@ Each child gets a sibling session `<parent>::task-N`. List and prune them with `
 
 Wisemonkey can run as a client/server split: a **server** owns the session (chat memory, profile, notes, vector store, model connection), and **clients** are thin frontends that connect to it and render the UI.
 
-Start a persistent daemon server with `--server`:
+Start a persistent daemon server with `-d` (`--daemon`, also spelled `--server`):
 
 ```bash
 # Start a daemon server for the 'default' session
-wmk --server
+wmk -d
 # Or for a named session
-wmk --server my-project
+wmk -d my-project
 ```
 
 The server binds a Unix domain socket at `$XDG_RUNTIME_DIR/wisemonkey/$SESSION.sock` (e.g. `/run/user/1000/wisemonkey/default.sock`) and stays running until stopped.
@@ -462,7 +462,7 @@ Any client started afterwards **tries to attach to an existing daemon for its se
 
 ```bash
 # Terminal 1: start the daemon
-wmk --server my-project
+wmk -d my-project
 # Terminal 2: attach to it (same session name!)
 wmk my-project
 ```
@@ -470,6 +470,31 @@ wmk my-project
 > Clients attach by **session name**: a client for `session2` will never connect to a daemon running `session1` — it simply starts its own independent session.
 
 This also means several clients can share a single session state through one daemon, and the session's chat history survives client restarts while the daemon keeps running.
+
+### Heartbeats
+
+A **heartbeat** runs a configured prompt on a fixed interval, unattended. It only exists inside a daemon (`wmk -d`), which is what outlives the interval.
+
+```yaml
+agent:
+  heartbeat:
+    enabled: true
+    every: 30m                 # 30s | 15m | 2h | 1d | bare seconds
+    prompt: |
+      Check the workspace for work that appeared since the last beat and
+      summarise anything that needs my attention.
+    # prompt_file: HEARTBEAT.md   # alternative to `prompt` (re-read each beat)
+    session: ""                # default: <session>::heartbeat
+    mode: notify               # notify (one line in the REPL) | quiet (log only)
+    on_busy: skip              # skip a beat that comes due mid-turn, or run
+    run_on_start: false
+    max_runs: 0                # 0 = unlimited
+    timeout: 900               # seconds before the beat's process group is killed
+```
+
+A beat is a **separate `wmk -p` process** in its own session (`<session>::heartbeat`), not a turn inside the daemon. That keeps it out of your chat window and gives it its own notes, history and vector store — and, because it is unattended, a tool that wants permission is denied rather than answered by whoever happens to be at the keyboard. With `keep_history: true` (the default) a beat sees its previous beats, so "what changed since last time" works; the transcript is always appended to `heartbeat.log` in the beat's session directory.
+
+Inspect it at runtime with `/heartbeat` and run one immediately with `/heartbeat now`.
 
 ## Mid-turn steering
 

@@ -57,6 +57,9 @@ class ServerConnection:
         self.handshake: HandshakePayload | None = None
         self._pending: dict[str, queue.Queue[Message | None]] = {}
         self._on_event: Callable[[Message], None] | None = None
+        # Events that arrive while no turn is running (a heartbeat finishing,
+        # say). Dropped when unset, which is what a bare client wants.
+        self.idle_event_handler: Callable[[Message], None] | None = None
         self._req_handlers: dict[ServerRequest, Callable[[Any], Any]] = {}
         self._stop = False
         # Called (on the reader thread) when the connection to the server is
@@ -140,8 +143,9 @@ class ServerConnection:
             elif message.is_request:
                 self._dispatch_server_request(message)
             else:
-                if self._on_event is not None:
-                    self._on_event(message)
+                handler = self._on_event or self.idle_event_handler
+                if handler is not None:
+                    handler(message)
 
         # Connection gone: wake up all waiters with None.
         for q in self._pending.values():

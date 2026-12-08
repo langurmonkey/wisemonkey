@@ -2089,3 +2089,145 @@ def _cmd_context(
     result += f"\n{'Total':<28} [accent-bold]{total:>7}[/accent-bold]  {100.0:5.1f}%  of budget: {rate:.2f}%"
 
     return True, None, result, None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Heartbeat (periodic background runs; see agent/heartbeat.py)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _heartbeat_status(hb) -> str:
+    """Render the scheduler's state as a markup block."""
+    from rich.markup import escape
+
+    from agent.heartbeat import current, human_interval, parse_interval
+    from agent.utils import contractuser
+
+    beat = hb if hb is not None else current()
+    if beat is None:
+        return (
+            "[warn]No heartbeat scheduler in this process.[/warn]\n"
+            "[dim]Beats run inside a daemon: start one with [/dim]"
+            "[accent]wmk -d [/accent][accent]<session>[/accent]"
+            "[dim] and set [/dim]agent.heartbeat.enabled[dim] to true.[/dim]"
+        )
+
+    state = beat.status()
+    try:
+        every = human_interval(parse_interval(state["interval"]))
+    except ValueError:
+        every = f"{state['interval']!r} (invalid)"
+
+    lines = [
+        f"enabled  : {'[ok]yes[/ok]' if state['enabled'] else '[warn]no[/warn]'}",
+        f"every    : [accent]{every}[/accent]",
+        f"session  : [path]{state['session']}[/path]",
+        f"mode     : {state['mode']}",
+        f"runs     : {state['runs']} ({state['skips']} skipped)",
+    ]
+    last = state.get("last")
+    if last:
+        stamp = datetime.datetime.fromtimestamp(last.get("at", 0)).strftime("%H:%M")
+        if last.get("ok"):
+            detail = f"[ok]done[/ok] in {last.get('duration', 0):.0f}s"
+        elif last.get("skipped"):
+            detail = f"[warn]skipped ({last['skipped']})[/warn]"
+        elif last.get("timed_out"):
+            detail = "[error]timed out[/error]"
+        elif last.get("exit") is not None:
+            detail = f"[error]failed (exit {last['exit']})[/error]"
+        else:
+            detail = f"[error]{escape(str(last.get('error') or 'failed'))}[/error]"
+        lines.append(f"last     : {stamp} — {detail}")
+    if state.get("next_in") is not None:
+        lines.append(f"next     : in {human_interval(state['next_in'])}")
+    lines.append(f"log      : [path]{contractuser(state['log'])}[/path]")
+    return "\n".join(lines)
+
+
+@cmd(
+    "/heartbeat",
+    "Inspect, configure or trigger the periodic background runs",
+    examples=[
+        ("/heartbeat", "Enabled, interval, next beat and last result"),
+        ("/heartbeat on", "Enable beats (needs a daemon: wmk -d)"),
+        ("/heartbeat every 15m", "Change the interval"),
+        ("/heartbeat prompt Check the repo for new TODOs", "Set the beat prompt"),
+        ("/heartbeat now", "Run one beat immediately"),
+    ],
+    category="Config",
+)
+def _cmd_heartbeat(
+    core, params, output: OutputAdapter | None = None
+) -> tuple[bool, str | None, str | None, str | None]:
+    from agent.heartbeat import MODES, Heartbeat, current, parse_interval
+
+    def _say(text: str) -> tuple[bool, str | None, str | None, str | None]:
+        return True, None, text, None
+
+    args = list(params or [])
+    action = args[0].lower() if args else "status"
+    rest = args[1:]
+    config = core.config
+
+    if action in ("status", "show"):
+        return _say(_heartbeat_status(current()))
+
+    if action in ("on", "off"):
+        config.set("agent.heartbeat.enabled", action == "on")
+        if action == "on" and not Heartbeat(core.session, config=config).prompt_text():
+            return False, (
+                "enabled, but there is no prompt to run: set "
+                "agent.heartbeat.prompt (or prompt_file) with `/heartbeat prompt ...`"
+            ), None, None
+        if action == "on" and current() is None:
+            return True, (
+                "saved. Beats need a daemon to schedule them: start one with `wmk -d`"
+            ), None, None
+        return True, f"Heartbeat: {'on' if action == 'on' else 'off'}", None, None
+
+    if action in ("every", "interval"):
+        if not rest:
+            return False, "usage: /heartbeat every 15m", None, None
+        try:
+            seconds = parse_interval(rest[0])
+        except ValueError as exc:
+            return False, str(exc), None, None
+        config.set("agent.heartbeat.every", rest[0])
+        return True, f"Heartbeat interval: {rest[0]} ({int(seconds)}s)", None, None
+
+    if action == "prompt":
+        text = " ".join(rest).strip()
+        if not text:
+            return False, "usage: /heartbeat prompt <text>", None, None
+        config.set("agent.heartbeat.prompt", text)
+        config.set("agent.heartbeat.prompt_file", "")
+        return True, "Heartbeat prompt saved", None, None
+
+    if action == "session":
+        if not rest:
+            return False, "usage: /heartbeat session <name>", None, None
+        config.set("agent.heartbeat.session", rest[0])
+        return True, f"Heartbeat session: {rest[0]}", None, None
+
+    if action == "mode":
+        if not rest or rest[0].lower() not in MODES:
+            return False, f"usage: /heartbeat mode {'|'.join(MODES)}", None, None
+        config.set("agent.heartbeat.mode", rest[0].lower())
+        return True, f"Heartbeat mode: {rest[0].lower()}", None, None
+
+    if action == "now":
+        beat = current() or Heartbeat(core.session, config=config)
+        result = beat.run_once(force=True)
+        if result.get("ok"):
+            return True, f"Heartbeat done in {result.get('duration', 0):.0f}s", None, None
+        return False, (
+            result.get("error")
+            or f"heartbeat {result.get('skipped') or 'failed'}: "
+            f"see {result.get('log') or beat.log_path()}"
+        ), None, None
+
+    return False, (
+        "usage: /heartbeat [status|on|off|every <d>|prompt <text>|session <name>|"
+        "mode quiet|notify|now]"
+    ), None, None
