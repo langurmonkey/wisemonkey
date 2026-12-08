@@ -26,6 +26,7 @@ SUBAGENT_ROLE = "sub"
 DEFAULT_MAX_DEPTH = 1
 DEFAULT_RETAIN = 10
 DEFAULT_TIMEOUT = 600
+DEFAULT_MAX_CONCURRENT = 4
 
 # Delegation tools. A child must not have them: depth is the belt, this is the
 # braces, and it is enforced where the registry is built rather than in a prompt.
@@ -300,10 +301,33 @@ def _log_tail(path: Path, limit: int = 1200) -> str:
     return text[-limit:]
 
 
+def _kill_group(handle: dict, grace: float = 5.0) -> None:
+    """SIGTERM the child's process group; SIGKILL if it refuses.
+
+    The child was started with `start_new_session=True`, so the group is its
+    own and killing it takes a shell wrapper's grandchildren with it.
+    """
+    import signal
+    import subprocess
+
+    popen = handle.get("popen")
+    if popen is None or popen.poll() is not None:
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(os.getpgid(popen.pid), sig)
+        except OSError:
+            return
+        try:
+            popen.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def _finish(handle: dict) -> dict:
     """Wait for one child and read its result file."""
     import json
-    import signal
     import subprocess
 
     popen = handle["popen"]
@@ -313,20 +337,7 @@ def _finish(handle: dict) -> dict:
         popen.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
         timed_out = True
-        # The child is in its own session: signal the group, or a shell wrapper
-        # leaves grandchildren behind. SIGTERM first, SIGKILL if it refuses.
-        try:
-            os.killpg(os.getpgid(popen.pid), signal.SIGTERM)
-        except OSError:
-            pass
-        try:
-            popen.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(popen.pid), signal.SIGKILL)
-            except OSError:
-                pass
-            popen.wait(timeout=5)
+        _kill_group(handle)
 
     payload = None
     try:
@@ -360,6 +371,21 @@ def _finish(handle: dict) -> dict:
     return payload
 
 
+def _limits(timeout: float | None, config_path: str | None):
+    """Depth, timeout, endpoint and concurrency cap from `model.sub`."""
+    from agent.config import get_config
+
+    config = get_config()
+    max_depth = int(config.get("model.sub.max_depth", DEFAULT_MAX_DEPTH) or 0)
+    depth, problem = resolve_depth(None, max_depth)
+    if timeout is None:
+        timeout = float(config.get("model.sub.timeout", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT)
+    if config_path is None:
+        config_path = config.config_path
+    cap = int(config.get("model.sub.max_concurrent", DEFAULT_MAX_CONCURRENT) or 0)
+    return depth, problem, timeout, config_path, cap
+
+
 def delegate(tasks: list[dict], parent: str, timeout: float | None = None,
              config_path: str | None = None) -> list[dict]:
     """Run every task in *tasks* to completion; return one payload per task.
@@ -368,19 +394,11 @@ def delegate(tasks: list[dict], parent: str, timeout: float | None = None,
     wall-clock wait rather than the sum of them. Synchronous by design: the
     caller blocks, and a child that hangs is killed at the deadline.
     """
-    from agent.config import get_config
-
-    config = get_config()
-    max_depth = int(config.get("model.sub.max_depth", DEFAULT_MAX_DEPTH) or 0)
-    depth, problem = resolve_depth(None, max_depth)
+    depth, problem, timeout, config_path, cap = _limits(timeout, config_path)
     if problem:
         return [{"ok": False, "error": problem} for _ in tasks]
-
-    if timeout is None:
-        timeout = float(config.get("model.sub.timeout", DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT)
-
-    if config_path is None:
-        config_path = config.config_path
+    if cap > 0 and len(tasks) > cap:
+        return [{"ok": False, "error": f"model.sub.max_concurrent is {cap}"}] * len(tasks)
 
     assert depth is not None
     handles, out = [], []
@@ -389,6 +407,92 @@ def delegate(tasks: list[dict], parent: str, timeout: float | None = None,
             handles.append(_start(spec, parent, depth, timeout, config_path))
         except OSError as exc:
             out.append({"ok": False, "error": f"could not start a sub-agent: {exc}"})
-    for handle in handles:
+    try:
+        for handle in handles:
+            out.append(_finish(handle))
+    except BaseException:
+        # Ctrl+C, or a cancel that unwound this far: no child may survive the
+        # call that started it. One cancel path, and it kills the group.
+        for handle in handles:
+            _kill_group(handle)
+        raise
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Background delegations
+# ─────────────────────────────────────────────────────────────────────────────
+# A sub-agent lives only as long as the turn that started it. The turn loop
+# collects it before the turn can end, and `kill_all()` aborts whatever is
+# still running when it does end -- from a `finally`, so cancellation reaches
+# it too. A child whose result nobody will read is worse than a dead one, so
+# nothing is left running behind a finished turn.
+
+_running: dict[int, dict] = {}
+_atexit_armed = False
+
+
+def pending() -> int:
+    """How many delegations the current turn still has to collect."""
+    return len(_running)
+
+
+def collect_finished() -> list[dict]:
+    """Remove and return the payloads of children that have exited."""
+    out = []
+    for key, handle in list(_running.items()):
+        if handle["popen"].poll() is None:
+            continue
+        del _running[key]
         out.append(_finish(handle))
     return out
+
+
+def kill_all() -> int:
+    """Kill every uncollected child's process group; return how many."""
+    count = 0
+    for key, handle in list(_running.items()):
+        _running.pop(key, None)
+        _kill_group(handle)
+        count += 1
+    return count
+
+
+def _arm_atexit() -> None:
+    global _atexit_armed
+    if _atexit_armed:
+        return
+    import atexit
+
+    atexit.register(kill_all)
+    _atexit_armed = True
+
+
+def start_background(tasks: list[dict], parent: str, timeout: float | None = None,
+                     config_path: str | None = None) -> list[dict]:
+    """Start every task without waiting; return one handle per task.
+
+    A handle carries ``error`` instead of ``popen`` when the child could not be
+    started. Handles stay in the registry until they are collected or killed.
+    """
+    depth, problem, timeout, config_path, cap = _limits(timeout, config_path)
+    if problem:
+        return [{"error": problem} for _ in tasks]
+    if cap > 0 and pending() + len(tasks) > cap:
+        return [
+            {"error": f"model.sub.max_concurrent is {cap} and {pending()} already run"}
+            for _ in tasks
+        ]
+
+    assert depth is not None
+    _arm_atexit()
+    handles = []
+    for spec in tasks:
+        try:
+            handle = _start(spec, parent, depth, timeout, config_path)
+        except OSError as exc:
+            handles.append({"error": f"could not start a sub-agent: {exc}"})
+            continue
+        _running[id(handle)] = handle
+        handles.append(handle)
+    return handles

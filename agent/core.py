@@ -764,6 +764,59 @@ class Core:
         return ({"text": self.response_buffer, "tool_calls": tc_list}, tokens, gen_elapsed, stream_error, prompt_tokens)
 
 
+    @staticmethod
+    def _format_subagent_notes(payloads: list[dict]) -> list[str]:
+        """Turn sub-agent results into messages the model can act on."""
+        notes = []
+        for payload in payloads:
+            session = payload.get("session", "sub-agent")
+            if payload.get("ok"):
+                notes.append(
+                    f"Sub-agent {session} finished its task. Its final answer:\n"
+                    f"{payload.get('response') or '(no answer)'}"
+                )
+            else:
+                notes.append(
+                    f"Sub-agent {session} failed: {payload.get('error')}\n"
+                    "Do not retry it blindly; tell the user what went wrong."
+                )
+        return notes
+
+    def _collect_subagents(self) -> list[str]:
+        """Notes for the children that finished since the last round."""
+        from agent import subagent
+
+        return self._format_subagent_notes(subagent.collect_finished())
+
+    @staticmethod
+    def _subagent_pending() -> int:
+        """How many delegations this turn still has to collect."""
+        from agent import subagent
+
+        return subagent.pending()
+
+    def _await_subagents(self, poll=None, interval: float = 0.15) -> tuple[list[str], bool]:
+        """Block until every background sub-agent has reported.
+
+        Returns ``(notes, cancelled)``. Cancelling kills the children here: a
+        child that outlives the turn is one nobody will ever read the result
+        of. ``poll`` is the shared cancel channel, so it is checked between
+        short sleeps rather than once.
+        """
+        import time as _time
+
+        from agent import subagent
+
+        notes: list[str] = []
+        while True:
+            notes.extend(self._collect_subagents())
+            if not subagent.pending():
+                return notes, False
+            if poll is not None and poll():
+                subagent.kill_all()
+                return notes, True
+            _time.sleep(interval)
+
     def run_turn(self,
             user_input,
             prompt_callback=None,
@@ -854,8 +907,13 @@ class Core:
         total_gen_time = 0
         # Number of tool calls
         n_tools = 0
+        # Waiting for a sub-agent does not consume a turn, so the budget is
+        # counted explicitly rather than by iterating a range.
+        max_turns = int(self.config.get("agent.max_turns", 50) or 50)
+        rounds = 0
         try:
-            for _ in range(self.config.get("agent.max_turns", 50)):
+            while rounds < max_turns:
+                rounds += 1
                 # Send to LLM. DeepSeek's thinking mode wants the field on
                 # every assistant message of the conversation, not just on the
                 # one that reasoned (see _ensure_reasoning_content), and this
@@ -958,9 +1016,43 @@ class Core:
                             self.messages.append({"role": "user", "content": line})
                             self.memory.add_chat_exchange(self, "user", line)
 
+                    # Sub-agent seam: children that reported while these tools
+                    # ran are handed over now, so the model can act on an early
+                    # result without waiting for the slowest one.
+                    for note in self._collect_subagents():
+                        self.messages.append({"role": "user", "content": note})
+                        self.memory.add_chat_exchange(self, "user", note)
+
                     continue  # Loop back to LLM with tool results
 
-                # No tool calls - this is the final response
+                # No tool calls - this is the final response, unless a
+                # sub-agent this turn started is still running. A child lives
+                # only as long as its turn, so ending here would strand its
+                # result or kill its work. What the model said is stored as
+                # narration -- never as the answer -- and the turn goes round
+                # again once the children have reported.
+                if self._subagent_pending():
+                    if response_text:
+                        self.messages.append({"role": "assistant", "content": response_text})
+                        self.memory.add_chat_exchange(self, "assistant", response_text)
+                    notes, cancelled = self._await_subagents(poll)
+                    if cancelled:
+                        if cancel_callback:
+                            cancel_callback()
+                        return TurnResult(
+                            response=self.response_buffer or "[Cancelled]",
+                            total_tokens=total_tokens,
+                            n_tools=n_tools,
+                            gen_time=total_gen_time,
+                            prompt_tokens=total_prompt_tokens,
+                            cancelled=True,
+                        )
+                    for note in notes:
+                        self.messages.append({"role": "user", "content": note})
+                        self.memory.add_chat_exchange(self, "user", note)
+                    rounds -= 1  # waiting is not a turn
+                    continue
+
                 self.messages.append({"role": "assistant", "content": response_text})
 
                 # Did the provider end the stream on its own terms? A fragment
@@ -1078,6 +1170,14 @@ class Core:
                 prompt_tokens=total_prompt_tokens,
                 cancelled=True,
             )
+
+        finally:
+            # Sub-agents live only as long as the turn. Whatever is still
+            # running when it ends -- cancelled, errored, out of turns -- is
+            # killed here, so nothing outlives the turn that started it.
+            from agent import subagent as _subagent
+
+            _subagent.kill_all()
 
     def _persist_partial_turn(self, user_input: str) -> None:
         """Persist a partially completed turn to chat history and save memory.

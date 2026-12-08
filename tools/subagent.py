@@ -1,7 +1,7 @@
 """Delegation tools: hand a self-contained task to a sub-agent process."""
 
 from agent.output import get_output_or_ipc
-from agent.subagent import delegate
+from agent.subagent import delegate, start_background
 from agent.tools import tool
 
 # Kept out of a sub-agent's registry: strip_delegate_tools() removes these.
@@ -63,6 +63,36 @@ def _parent_session() -> str:
         return "default"
 
 
+_BACKGROUND_SCHEMA = {
+    "type": "boolean",
+    "description": (
+        "Start the sub-agent and return at once instead of waiting for it. "
+        "The turn cannot end until it finishes, so you can start several and "
+        "keep working; each result arrives as a message."
+    ),
+}
+
+
+def _start_detached(specs: list[dict], parent: str) -> dict:
+    """Start sub-agents without waiting; the turn collects them later."""
+    handles = start_background(specs, parent=parent)
+    started = [h["session"] for h in handles if not h.get("error")]
+    failed = [h["error"] for h in handles if h.get("error")]
+    if not started:
+        return {"error": "; ".join(failed) or "no sub-agent could be started"}
+    result: dict = {
+        "ok": True,
+        "started": started,
+        "note": (
+            "Each sub-agent's final answer will arrive as a message. The turn "
+            "cannot end until they all finish, so keep working or wait."
+        ),
+    }
+    if failed:
+        result["failed"] = failed
+    return result
+
+
 def _announce(task: str, count: int = 1) -> None:
     output = get_output_or_ipc()
     what = f"{count} sub-agents" if count > 1 else "sub-agent"
@@ -82,7 +112,10 @@ def _announce(task: str, count: int = 1) -> None:
         "patch) or that would flood this conversation with output you do not "
         "need. A sub-agent cannot delegate further."
     ),
-    parameters=_TASK_SCHEMA,
+    parameters={
+        **_TASK_SCHEMA,
+        "properties": {**_TASK_SCHEMA["properties"], "background": _BACKGROUND_SCHEMA},
+    },
 )
 def delegate_task_handler(args):
     """Delegate one task to a sub-agent process."""
@@ -90,6 +123,13 @@ def delegate_task_handler(args):
     if not task:
         return {"error": "No task provided"}
     _announce(task)
+    spec = {
+        "task": task,
+        "constraints": args.get("constraints", ""),
+        "context_files": args.get("context_files") or [],
+    }
+    if args.get("background"):
+        return _start_detached([spec], _parent_session())
     result = _run(
         [{
             "task": task,
@@ -121,7 +161,8 @@ def delegate_task_handler(args):
                 "type": "array",
                 "items": _TASK_SCHEMA,
                 "description": "One entry per sub-agent.",
-            }
+            },
+            "background": _BACKGROUND_SCHEMA,
         },
         "required": ["tasks"],
     },
@@ -142,4 +183,6 @@ def delegate_tasks_handler(args):
             "context_files": entry.get("context_files") or [],
         })
     _announce(str(specs[0]["task"]), count=len(specs))
+    if args.get("background"):
+        return _start_detached(specs, _parent_session())
     return _run(specs, _parent_session())

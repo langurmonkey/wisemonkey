@@ -432,11 +432,14 @@ model:
     max_depth: 1                  # 1 = a sub-agent cannot delegate further
     timeout: 600                  # seconds before its process group is killed
     retain_sessions: 10           # what /subagents-clean keeps by default
+    max_concurrent: 4             # a fan-out cap, not a queue
 ```
 
 The agent delegates through `delegate_task(task, context_files, constraints)`, or `delegate_tasks([...])` for several independent tasks in parallel; you can do the same between turns with `/subagent Summarise @tools/ in one paragraph`.
 
-Both are **synchronous**: the caller waits for the answer. The child starts with an **empty** chat history — it sees only the brief (task, constraints, `@path` files), so anything it needs must be in there.
+Pass `background: true` and the tool returns at once, so the agent can start several and keep working. The turn cannot end while a sub-agent is still running — its result arrives as a message, and the turn continues from there. Either way a sub-agent never outlives the turn that started it: ending or cancelling the turn kills the whole process group.
+
+The child starts with an **empty** chat history — it sees only the brief (task, constraints, `@path` files), so anything it needs must be in there.
 
 Each child gets a sibling session `<parent>::task-N`. List and prune them with `/subagents` and `/subagents-clean [N|all]`; your own sessions are never touched. A sub-agent's confirmations are answered **no** unless `agent.unsafe` is set, since a headless process has nobody to ask.
 
