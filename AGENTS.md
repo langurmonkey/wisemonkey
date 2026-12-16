@@ -848,3 +848,10 @@ uv run python -m unittest tests.test_core.TestFindWorkspaceRoot.test_finds_agent
 - Use `rich` for all console output (via `agent.console`)
 - Tools return plain dicts or strings; the agent serializes as needed
 - Keep the agent loop in `agent/agent.py` separate from core logic in `agent/core.py`
+
+## Startup stalls: tiktoken cache and the update fetch
+
+Two startup steps reach the network and used to do it **silently**, which is what a "sometimes start-up takes a long time" report actually is. Both now announce themselves on stderr (never stdout, so a `-p` answer stays clean):
+
+- **tiktoken encodings.** `tiktoken.load.read_file_cached` caches under `TIKTOKEN_CACHE_DIR`/`DATA_GYM_CACHE_DIR`, defaulting to `tempfile.gettempdir()/data-gym-cache` — `/tmp`, wiped by a reboot and by `systemd-tmpfiles`. On a miss it fetches `cl100k_base.tiktoken` (~1.7 MB) and `o200k_base.tiktoken` (~3.6 MB) with `requests.get` and **no timeout**, so start-up blocks. `agent.tokens.notice_downloads()` wraps `tiktoken.load.read_file` once (a URL blob only; a local path is passed straight through) and prints `Fetching tiktoken encoding '<name>'...` then the size and duration. `agent.tokens.load_encoding(name)` is the only way the agent calls `tiktoken.get_encoding` (`core.py`, `vectorstore.py`, and `tokens.py` itself), so both encodings are always announced; calling `get_encoding` directly bypasses the notice.
+- **The update check.** `agent/update.py::check_updates` runs `git fetch --quiet` in the foreground once per `UPDATE_CHECK_INTERVAL` (2 days), bounded by `timeout=15`. It prints `Checking for updates (git fetch)...` first and the elapsed time afterwards when that reached 1 s. `subprocess.run`'s timeout does hold even when a grandchild keeps the pipe open (verified), so 15 s is the ceiling.

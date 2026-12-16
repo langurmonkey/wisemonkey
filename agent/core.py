@@ -16,8 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-import tiktoken
-
+from agent import tokens
 from agent.config import (
     BASE_CONFIG_DIR,
     MODEL_SECTION,
@@ -168,7 +167,7 @@ class Core:
             # Initialize tokenizer for token-counting
             encoding_name = "cl100k_base"
             try:
-                self.encoding = tiktoken.get_encoding(encoding_name)
+                self.encoding = tokens.load_encoding(encoding_name)
             except Exception as e:
                 raise Exception(f"Error loading tokenizer: {e}")
 

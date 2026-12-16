@@ -5,6 +5,8 @@ Handles checking for updates, storing update metadata in a global
 """
 
 import subprocess
+import sys
+import time
 import yaml
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -99,10 +101,29 @@ class UpdatesManager:
                     capture_output=True, text=True, timeout=5,
                 )
                 if result.returncode == 0 and result.stdout.strip():
+                    # The fetch is the one call here that reaches the network,
+                    # so it can take seconds (bounded by the 15 s timeout)
+                    # while start-up sits still and says nothing. Say what is
+                    # happening, on stderr so a -p answer stays clean.
+                    print(
+                        "Checking for updates (git fetch)...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    started = time.monotonic()
                     subprocess.run(
                         ["git", "-C", str(repo_dir), "fetch", "--quiet"],
                         capture_output=True, timeout=15,
                     )
+                    elapsed = time.monotonic() - started
+                    # Only worth a line when it was slow enough to be felt;
+                    # a fast fetch needs no "done" of its own.
+                    if elapsed >= 1.0:
+                        print(
+                            f"  update check took {elapsed:.1f}s",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                     result = subprocess.run(
                         ["git", "-C", str(repo_dir),
                          "rev-list", "--count", "HEAD..@{upstream}"],

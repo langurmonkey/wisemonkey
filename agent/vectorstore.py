@@ -5,7 +5,6 @@ Supports PDF (via PyMuPDF) and Markdown/text file ingestion.
 Embeddings use OpenAI-compatible API (configurable `base_url`).
 """
 
-import tiktoken
 import chromadb
 import fitz
 from typing import Any
@@ -13,6 +12,8 @@ from chromadb.api.types import Metadata
 
 from pathlib import Path
 from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
+
+from agent import tokens
 from agent.config import MODEL_SECTION, get_config
 
 
@@ -55,7 +56,7 @@ class VectorStore:
         )
 
         # Tokenizer for chunking
-        self.encoding = tiktoken.get_encoding("cl100k_base")
+        self.encoding = tokens.load_encoding("cl100k_base")
 
     def ingest(self, file_path: str) -> int:
         """Ingest a file into the vector store.
