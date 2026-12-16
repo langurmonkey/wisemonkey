@@ -1,4 +1,5 @@
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -10,6 +11,21 @@ from rich.panel import Panel
 from agent.memory import CONVERSATIONAL_ROLES
 from agent.output import OutputAdapter
 from agent.utils import contractuser, pretty_timedelta
+
+# Guards against spawning more than one background update check per process.
+_bg_check_started = threading.Event()
+
+
+def _run_update_check(repo_dir):
+    """Run the full update check (network fetch); swallow any failure."""
+    from agent.update import UpdatesManager
+
+    try:
+        UpdatesManager().check_updates(repo_dir)
+    except Exception:
+        # A background refresh must never take the process down; the next
+        # run simply sees the previous cache.
+        pass
 
 # How much of the previous conversation to recap at startup. One turn is the
 # last question and its final answer, which is enough to pick up where we left
@@ -23,11 +39,28 @@ RECAP_ASSISTANT_WIDTH = 400
 
 
 def check_updates(repo_dir):
-    """Check for updates"""
+    """Report the cached update state, refreshing it in the background.
+
+    The full check runs a ``git fetch`` that can take seconds, and start-up
+    used to wait for it. Now the metadata cached in ``.updates.yml`` is
+    returned at once (that is what the banner shows) and, when the check is
+    due, the fetch runs on a daemon thread so the next run reflects its
+    result. The commit hash is local and cheap, so it is read fresh.
+    """
     from agent.update import UpdatesManager
 
     um = UpdatesManager()
-    return um.check_updates(repo_dir)
+    commit_hash = um.current_commit(repo_dir) or um.get_commit_hash()
+    updates_available = um.get_updates_available()
+    last_check = um.get_last_check()
+
+    if um.is_check_due() and not _bg_check_started.is_set():
+        _bg_check_started.set()
+        threading.Thread(
+            target=_run_update_check, args=(repo_dir,), daemon=True
+        ).start()
+
+    return updates_available, commit_hash, last_check
 
 
 def startup_info(core, output: OutputAdapter):

@@ -8,6 +8,7 @@ The core:
 """
 
 import json
+import logging
 import re
 import time
 from collections.abc import Iterator
@@ -28,6 +29,8 @@ from agent.memory import Memory
 from agent.router import ModelRouter
 from agent.skills import SkillLoader
 from agent.tools import execute_tool, get_tool_schemas
+
+log = logging.getLogger(__name__)
 
 # Regex matching ANSI escape sequences (SGR codes and all CSI sequences).
 _ANSI_RE = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]')
@@ -169,7 +172,12 @@ class Core:
             try:
                 self.encoding = tokens.load_encoding(encoding_name)
             except Exception as e:
-                raise Exception(f"Error loading tokenizer: {e}")
+                # A download that timed out (or an offline start) must not
+                # block start-up; streaming counts fall back to chars/4.
+                log.warning(
+                    "tiktoken encoding unavailable (%s); using chars/4 estimate", e
+                )
+                self.encoding = None
 
     def initialize_mcp(self):
         """Initialize the MCP client"""

@@ -54,6 +54,17 @@ if [ ! -d ".venv" ]; then
 fi
 uv sync
 
+# Pre-seed the tiktoken encodings into the persistent XDG cache, so no run
+# ever has to download them. tiktoken otherwise caches under /tmp, which a
+# reboot wipes, and the next start stalls on the network fetching them.
+XDG_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
+TIKTOKEN_DIR="$XDG_CACHE/wisemonkey/tiktoken"
+mkdir -p "$TIKTOKEN_DIR"
+echo "Pre-seeding tiktoken encodings in $TIKTOKEN_DIR..."
+TIKTOKEN_CACHE_DIR="$TIKTOKEN_DIR" uv run python -c \
+    "import tiktoken; [tiktoken.get_encoding(n) for n in ('cl100k_base', 'o200k_base')]" \
+    || echo "Warning: could not pre-seed tiktoken encodings (they will download on first run)."
+
 # Create default config if not exists
 XDG_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="$XDG_CONFIG/wisemonkey"

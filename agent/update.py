@@ -4,6 +4,7 @@ Handles checking for updates, storing update metadata in a global
 .updates.yml file next to the configuration, and performing updates.
 """
 
+import os
 import subprocess
 import sys
 import time
@@ -17,6 +18,19 @@ from agent.config import BASE_CONFIG_DIR
 UPDATES_FILE = BASE_CONFIG_DIR / ".updates.yml"
 # Update check interval in days
 UPDATE_CHECK_INTERVAL = 2
+
+
+def _git_env() -> dict:
+    """Environment that stops git/ssh from ever prompting on the terminal.
+
+    The fetch can run in a background thread with no tty to answer a
+    password or host-key prompt; BatchMode and GIT_TERMINAL_PROMPT=0 make
+    git fail fast instead of waiting for input that will never come.
+    """
+    env = os.environ.copy()
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    return env
 
 
 class UpdatesManager:
@@ -65,6 +79,28 @@ class UpdatesManager:
         """Return whether updates are available."""
         return self._data.get("updates_available", False)
 
+    def is_check_due(self) -> bool:
+        """True when the cached check is older than the interval (or absent)."""
+        last_check = self.get_last_check()
+        if last_check is None:
+            return True
+        return datetime.now().astimezone() - last_check >= timedelta(
+            days=UPDATE_CHECK_INTERVAL
+        )
+
+    def current_commit(self, repo_dir) -> str | None:
+        """The current HEAD short hash (local, fast), or None."""
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=5, env=_git_env(),
+            )
+            if result.returncode == 0:
+                return result.stdout.strip() or None
+        except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+            pass
+        return None
+
     def check_updates(self, repo_dir):
         """Check for updates from the git repository.
 
@@ -86,19 +122,15 @@ class UpdatesManager:
         updates_available = False
 
         if git_dir.exists():
+            env = _git_env()
             try:
                 # Current HEAD short hash
-                result = subprocess.run(
-                    ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
-                    capture_output=True, text=True, timeout=5,
-                )
-                if result.returncode == 0:
-                    commit_hash = result.stdout.strip()
+                commit_hash = self.current_commit(repo_dir)
 
                 # Check for remote updates
                 result = subprocess.run(
                     ["git", "-C", str(repo_dir), "remote"],
-                    capture_output=True, text=True, timeout=5,
+                    capture_output=True, text=True, timeout=5, env=env,
                 )
                 if result.returncode == 0 and result.stdout.strip():
                     # The fetch is the one call here that reaches the network,
@@ -113,7 +145,7 @@ class UpdatesManager:
                     started = time.monotonic()
                     subprocess.run(
                         ["git", "-C", str(repo_dir), "fetch", "--quiet"],
-                        capture_output=True, timeout=15,
+                        capture_output=True, timeout=15, env=env,
                     )
                     elapsed = time.monotonic() - started
                     # Only worth a line when it was slow enough to be felt;
@@ -127,7 +159,7 @@ class UpdatesManager:
                     result = subprocess.run(
                         ["git", "-C", str(repo_dir),
                          "rev-list", "--count", "HEAD..@{upstream}"],
-                        capture_output=True, text=True, timeout=5,
+                        capture_output=True, text=True, timeout=5, env=env,
                     )
                     if result.returncode == 0:
                         try:
