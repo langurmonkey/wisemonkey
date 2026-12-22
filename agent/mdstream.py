@@ -41,6 +41,7 @@ import re
 import string
 
 from rich import box
+from rich.cells import cell_len
 from rich.console import JustifyMethod
 from rich.markup import escape
 from rich.syntax import Syntax
@@ -208,12 +209,27 @@ def render_rule(width: int = _RULE_WIDTH) -> Text:
 
 
 def _heading_style(level: int) -> str:
-    """The style for a heading of *level*: H1 underlined, H2 accent-bold."""
-    if level == 1:
-        return f"{_style('accent-bold')} underline"
-    if level == 2:
-        return _style("accent-bold")
+    """The style for a heading of *level*: always bold, H1/H2 heading-blue."""
+    if level <= 2:
+        return _style("heading-bold")
     return "bold"
+
+
+def _render_heading(text: str, level: int) -> Text:
+    """A heading: bold text, with an `=` (H1) or `-` (H2) row under it.
+
+    The underline is drawn as a row of characters rather than an ANSI
+    underline attribute, so it spans exactly the text's display width and
+    reads the same through pipes, muxers and terminals that drop underline.
+    Levels 3+ get no row -- the bold text alone is the distinction.
+    """
+    result = _render_inline(text, base=_heading_style(level))
+    mark = "=" if level == 1 else "-" if level == 2 else ""
+    if mark:
+        width = cell_len(result.plain)
+        if width:
+            result.append("\n" + mark * width, style=_heading_style(level))
+    return result
 
 
 def _render_inline(text: str, base: str = "") -> Text:
@@ -234,8 +250,10 @@ def _render_inline(text: str, base: str = "") -> Text:
         if m.start() > pos:
             add(protected[pos:m.start()])
         g = m.groupdict()
-        if g["code"] is not None:  # code span
+        if g["code"] is not None:  # code span: padded so the block does not touch its neighbours
+            add(" ", _style("code"))
             add(g["code"], _style("code"))
+            add(" ", _style("code"))
         elif g["bold_star"] is not None or g["bold_under"] is not None:  # bold
             add(g["bold_star"] or g["bold_under"] or "", "bold")
         elif g["italic_star"] is not None or g["italic_under"] is not None:  # italic
@@ -273,10 +291,9 @@ def render_line(line: str, width: int = _RULE_WIDTH) -> Text:
 
     m = _HEADING_RE.match(line)
     if m:
-        # H1 gets the accent style underlined; H2 just accent-bold; deeper
-        # headings plain bold. A setext heading reaches the same styles via
-        # `_heading_style` -- `===` is an H1, `---` an H2.
-        return _render_inline(m.group(2), base=_heading_style(len(m.group(1))))
+        # Headings are bold; H1/H2 also get a literal `=`/`-` row. A setext
+        # heading reaches the same renderer via `_drain` (`===` is H1, `---` H2).
+        return _render_heading(m.group(2), len(m.group(1)))
 
     if _HR_RE.match(line):
         return render_rule(width)
@@ -481,9 +498,7 @@ class MarkdownStreamRenderer:
                 if level:
                     # The line above *was* a setext heading after all. The
                     # underline itself is consumed, not printed.
-                    self._emit(
-                        _render_inline(held, base=_heading_style(level)), held
-                    )
+                    self._emit(_render_heading(held, level), held)
                     index += 1
                     continue
                 # Not an underline: ordinary prose. Emit it and re-process
@@ -599,7 +614,9 @@ class MarkdownStreamRenderer:
         try:
             self._console.print(
                 Syntax(
-                    "\n".join(lines),
+                    # Indented two spaces: the block is quoted material, not a
+                    # column of the answer.
+                    "\n".join("  " + line for line in lines),
                     lang or "text",
                     theme=_syntax_theme(),
                     line_numbers=False,
@@ -613,7 +630,7 @@ class MarkdownStreamRenderer:
             # An unknown lexer or a layout bug must not lose the code: show
             # it exactly as it arrived, one plain line at a time.
             for line in lines:
-                self._console.print(Text(line, style=_style("code")))
+                self._console.print(Text("  " + line, style=_style("code")))
 
     def _close_table(self) -> None:
         """Draw the table being accumulated, if there is one."""

@@ -61,8 +61,13 @@ class Palette:
 
     # --- the identity scale -------------------------------------------
     blue: str = "#4c9aff"  # the one saturated accent: user input, primary
-    blue_mid: str = "#2f81f7"  # repeated chrome: model name, links, rules
+    blue_mid: str = "#2f81f7"  # repeated chrome: model name, rules
     blue_dim: str = "#2b6cb0"  # tool names, secondary chrome
+    # Headings and titles: a step lighter than `blue`, so a heading reads as
+    # a heading in both renderers instead of competing with the user's own
+    # text. One field for both, because Rich's `markdown.h*` and the
+    # streaming renderer's heading style must not drift apart.
+    heading: str = "#63aaff"
 
     # --- semantic signals ---------------------------------------------
     # Saturated orange is reserved for warnings. Nothing else may use it.
@@ -80,12 +85,13 @@ class Palette:
     # step above invisible -- it has to be legible on a light terminal too.
     rule: str = "#3d444d"
     kbd: str = "#ffd787"  # keycaps: the only yellow in the system
-    bar_bg: str = "#21262d"  # background of the hint bar and status chips
+    code: str = "#eb3b19"  # inline code and code blocks
+    bar_bg: str = "#21262d"  # background of the hint bar, status chips, code
 
     # --- roles ---------------------------------------------------------
     @property
     def title(self) -> str:
-        return self.blue
+        return self.heading
 
     @property
     def accent(self) -> str:
@@ -151,6 +157,8 @@ class Palette:
             "title": f"bold {self.title}",
             "accent": self.accent,
             "accent-bold": f"bold {self.accent}",
+            "heading": self.heading,
+            "heading-bold": f"bold {self.heading}",
             "output-frame": self.weak,
             "time": f"{self.faint} i",
             # Turns
@@ -161,9 +169,9 @@ class Palette:
             "status": f"{self.text} on {self.bar_bg}",
             "path": self.path,
             "cmd": self.cmd,
-            # Inline code: no second hue. A tinted block rather than pink,
-            # so code stops competing with the error/warn signals.
-            "code": f"{self.text} on {self.bar_bg}",
+            # Inline code: red on the chrome surface, so it reads as code
+            # rather than as a highlighted opinion (see `/glow`-style output).
+            "code": f"{self.code} on {self.bar_bg}",
             "prompt": f"{self.ok} bold",
             "weak": self.weak,
             # The dimmest readable grey for text-adjacent separators: a
@@ -175,7 +183,30 @@ class Palette:
             "rule": self.rule,
             "thinking": self.thinking,
             "kbd": f"{self.kbd} bold on {self.bar_bg}",
-            "link": f"{self.accent} underline",
+            # Links are green (`ok`): the one hue left that reads as a
+            # destination rather than as chrome or a warning.
+            "link": f"{self.ok} underline",
+            # Rich's own `Markdown` renderer (startup recap, `/history`) looks
+            # up `markdown.*` names in this same theme, so the past-interaction
+            # view is styled from here too rather than from Rich's defaults.
+            # With hyperlinks on (the default) the link *text* takes
+            # `markdown.link_url`; `markdown.link` is the plain-text fallback.
+            "markdown.link": f"{self.ok} underline",
+            "markdown.link_url": f"{self.ok} underline",
+            # Headings: Rich's defaults are magenta (`markdown.h2` `underline
+            # magenta`, h3/h4 `... magenta`), which is the one hue the system
+            # otherwise never draws. Same blue as the streamed headings, with
+            # h1/h2 carrying the weight the streaming renderer gives them.
+            "markdown.h1": f"bold {self.heading}",
+            "markdown.h2": f"bold {self.heading}",
+            # H3/H4 were `bold magenta` / `italic magenta`. They keep the
+            # streamed renderer's rule instead: bold, no colour.
+            "markdown.h3": "bold",
+            "markdown.h4": "bold",
+            # The token tag is `code`, not `code_inline`: keying this as
+            # `markdown.code_inline` leaves Rich's own bold-cyan default in
+            # place and the override silently does nothing.
+            "markdown.code": f"{self.code} on {self.bar_bg}",
             # Patching: the same green/red as ok/error, so a diff and a
             # status message do not disagree about what "added" means.
             "patch-add": self.ok,
