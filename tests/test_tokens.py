@@ -8,6 +8,7 @@ wipes them and the next start-up re-downloads a few MB with no output at all.
 import contextlib
 import io
 import unittest
+from unittest.mock import patch
 
 from agent import tokens
 
@@ -24,6 +25,18 @@ class TestDownloadNotice(unittest.TestCase):
             return b"x" * 2_000_000
 
         setattr(tl, "read_file", fake)
+
+        # `notice_downloads` fetches URLs itself, so stubbing `read_file` is
+        # not enough: without this the test hits the real network.
+        class _FakeResponse:
+            content = b"x" * 2_000_000
+
+            def raise_for_status(self) -> None:
+                pass
+
+        requests_get = patch("requests.get", return_value=_FakeResponse())
+        requests_get.start()
+        self.addCleanup(requests_get.stop)
         self.addCleanup(self._restore)
 
     def _restore(self) -> None:

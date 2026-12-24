@@ -232,3 +232,21 @@ agent:
   # for network tools (fetch_url, web_search). Intended for unattended runs.
   # It does NOT disable hooks unless a hook sets `honor_unsafe: true`.
   unsafe: false
+  # Outgoing mail (the `send_mail` tool). Mail is always handed to a
+  # server-to-server exit point, so this is your provider's SMTP submission
+  # endpoint -- not something you run. mailbox.org issues app passwords
+  # instead of API keys: create one under
+  # Security -> Application passwords and put it in the named variable.
+  #
+  # `to` is an allowlist: recipients listed here need only the ordinary
+  # confirmation, while an address the model chose itself is flagged in the
+  # prompt. `agent.unsafe` skips the prompt, so keep the list tight.
+  # mail:
+  #   host: smtp.mailbox.org
+  #   port: 465
+  #   ssl: true                       # false = STARTTLS (port 587)
+  #   username: you@mailbox.org
+  #   from: you@mailbox.org
+  #   to: [you@mailbox.org]
+  #   # Name of the environment variable holding the app password.
+  #   password_env: WM_SMTP_PASSWORD

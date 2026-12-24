@@ -492,7 +492,7 @@ agent:
     timeout: 900               # seconds before the beat's process group is killed
 ```
 
-A beat is a **separate `wmk -p` process** in its own session (`<session>::heartbeat`), not a turn inside the daemon. That keeps it out of your chat window and gives it its own notes, history and vector store — and, because it is unattended, a tool that wants permission is denied rather than answered by whoever happens to be at the keyboard. With `keep_history: true` (the default) a beat sees its previous beats, so "what changed since last time" works; the transcript is always appended to `heartbeat.log` in the beat's session directory.
+A beat is a **separate `wmk -p` process** in its own session (`<session>::heartbeat`), not a turn inside the daemon. That keeps it out of your chat window and gives it its own notes, history and vector store. It is unattended, so a tool that wants permission is denied rather than answered by whoever happens to be at the keyboard. With `keep_history: true` (the default) a beat sees its previous beats, so "what changed since last time" works; the transcript is always appended to `heartbeat.log` in the beat's session directory.
 
 Inspect it at runtime with `/heartbeat` and run one immediately with `/heartbeat now`.
 

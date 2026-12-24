@@ -46,6 +46,7 @@ wisemonkey/
 │   ├── files.py            # File read/write tools.
 │   ├── images.py           # read_image and screenshot (base64, user-confirmed).
 │   ├── jobs.py              # Background commands: spawn / poll_job / kill_job.
+│   ├── mail.py             # send_mail: SMTP submission, allowlist, confirmation.
 │   ├── memory.py            # search_knowledge tool.
 │   ├── network.py          # URL fetching.
 │   ├── subagent.py         # delegate_task / delegate_tasks: run a sub-agent process.
@@ -488,6 +489,13 @@ identically in the REPL and the IPC/daemon path), never a bare
   child keeps the inherited `TMPDIR`.
 - **`fetch_url` / `web_search`** always prompt, because every call leaves the
   machine.
+- **`send_mail`** always prompts, because a mail cannot be unsent. The
+  credential is an environment variable named by `agent.mail.password_env`
+  (never the secret in `config.yaml`), and `agent.mail.to` is an **allowlist**:
+  a recipient the model chose itself is sent only after a confirmation that
+  names it and says it is not in the list, because a fetched page plus a mail
+  tool is an exfiltration path. Attachments go through
+  `_guard_outside_session()` like any other path.
 - **With no terminal, a question is a denial.** `agent.output.interactive()` is
   False when stdin is not a tty — a `-p` one-shot run, a sub-agent — and
   `ask_confirm` then returns False and says so instead of blocking on a prompt
@@ -809,6 +817,7 @@ tests/
 ├── test_skills.py       # SkillLoader frontmatter parsing, load_all
 ├── test_files.py        # read_file (full read, max_lines, offset window), patch_file (text/line modes), search_content (literal/regex)
 ├── test_jobs.py         # spawn / poll_job / kill_job: incremental output, process-group kill, reaping
+├── test_mail.py         # send_mail: config, recipient allowlist, confirmation, SMTP (mocked)
 ├── test_palette.py      # The shared colour source: tag coverage, frontend agreement, no stray colours
 ├── test_ipc.py          # IPC protocol: message factories, serialization, loopback transport
 ├── test_emitter.py      # TurnEmitter: core callbacks -> events, cancel state
