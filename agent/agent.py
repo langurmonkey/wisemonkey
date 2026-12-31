@@ -93,7 +93,8 @@ PASTE_THRESHOLD = 1500
 
 
 class Agent:
-    def __init__(self, config_path=None, session="default", section: str | None = None):
+    def __init__(self, config_path=None, session="default", section: str | None = None,
+                 attach_remote: bool = True):
         self.session = session
         # `model.main` normally, `model.sub` in a sub-agent process.
         self.section = section or MODEL_SECTION
@@ -173,6 +174,10 @@ class Agent:
         # fall back to the local mode (Core in-process, loopback emitter).
         self.remote = None
         try:
+            if not attach_remote:
+                # An unattended task drives its own turns in-process: the
+                # daemon owns a Core we could not put in unattended mode.
+                raise RuntimeError("remote attach disabled")
             from agent.client import ServerConnection
 
             conn = ServerConnection.connect(
@@ -1431,20 +1436,57 @@ class Agent:
 
         return response
 
-    def _run_once_local(self, user_input: str) -> str:
+    def run_task(self, goal: str):
+        """Run an unattended multi-turn task (`wmk --task`); see agent/task.py.
+
+        Each iteration is one ordinary local turn against the same core, so the
+        chat history, the plan files and the tools are the normal ones. The
+        core is marked unattended for the whole run, which puts the "nobody
+        will answer" rule in the system prompt where compaction cannot reach
+        it. Memory is saved and the core shut down once, at the end.
+        """
+        from agent.task import (
+            DEFAULT_MAX_ITERATIONS,
+            DEFAULT_MAX_SECONDS,
+            run_task,
+        )
+
+        cfg = self.core.config
+        self.core.unattended = True
+        raw_iterations = cfg.get("agent.task.max_iterations", DEFAULT_MAX_ITERATIONS)
+        try:
+            outcome = run_task(
+                self,
+                goal,
+                max_iterations=int(raw_iterations or DEFAULT_MAX_ITERATIONS),
+                max_seconds=float(
+                    cfg.get("agent.task.max_seconds", DEFAULT_MAX_SECONDS)
+                    or DEFAULT_MAX_SECONDS
+                ),
+            )
+        finally:
+            self.core.unattended = False
+            if self.core:
+                self.stop_events()
+                self.core.save_memory()
+                self.core.shutdown()
+        return outcome
+
+    def _run_once_local(self, user_input: str, header: bool = True) -> str:
         """One turn against the in-process Core."""
         # No startup_info(): a one-shot run is meant for scripting, so the
         # banner, update check and session report would just be noise.
         self.emitter.reset()
         self.start_events()
 
-        self.output.newline()
-        self.output.rule(style="agent")
-        self.output.print(
-            f"[agent]⩥ [bold]Wisemonkey[/bold] ⩤ [/agent]  "
-            f"[accent]⇒ {self.core.config.get(f'{MODEL_SECTION}.name')}[/accent]"
-        )
-        self.output.print("  [kbd]Ctrl[/kbd]+[kbd]C[/kbd]: Cancel turn\n")
+        if header:
+            self.output.newline()
+            self.output.rule(style="agent")
+            self.output.print(
+                f"[agent]⩥ [bold]Wisemonkey[/bold] ⩤ [/agent]  "
+                f"[accent]⇒ {self.core.config.get(f'{MODEL_SECTION}.name')}[/accent]"
+            )
+            self.output.print("  [kbd]Ctrl[/kbd]+[kbd]C[/kbd]: Cancel turn\n")
 
         response = ""
         try:

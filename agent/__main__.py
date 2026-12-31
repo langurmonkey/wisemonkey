@@ -92,6 +92,17 @@ def build_parser(pkg_name: str, pkg_summary: str, pkg_version: str) -> argparse.
         ),
     )
     parser.add_argument(
+        "--task",
+        type=str,
+        metavar="GOAL",
+        help=(
+            "Run an unattended multi-turn task for GOAL: turns follow one "
+            "another, each continuing from the session plan, until the model "
+            "calls finish_task('done'/'blocked'). Uses the session "
+            "'<session>::task' and never attaches to a daemon"
+        ),
+    )
+    parser.add_argument(
         "-ls",
         "--ls",
         action="store_true",
@@ -174,6 +185,10 @@ def main():
     parser = build_parser(pkg_name, pkg_summary, pkg_version)
     args = parser.parse_args()
 
+    if args.task and args.prompt:
+        err("--task supplies its own prompts: --task and -p/--prompt are exclusive")
+        sys.exit(2)
+
     # Resolve the sub-agent role before anything is created: a child over the
     # depth limit should cost nothing to refuse.
     section = MODEL_SECTION
@@ -185,6 +200,9 @@ def main():
         from agent.config import Config as _Config
         from agent.subagent import DEFAULT_MAX_DEPTH, resolve_depth
 
+        if args.task:
+            err("a sub-agent runs one prompt: --sub and --task are exclusive")
+            sys.exit(2)
         if not args.prompt:
             err("a sub-agent runs one task: --sub requires -p/--prompt")
             sys.exit(2)
@@ -304,11 +322,22 @@ def main():
 
         sys.exit(server_main(config_path=args.config, session=args.session))
 
+    # An unattended task gets its own session, so its transcript never lands
+    # in the interactive history, and never attaches to a daemon: the
+    # unattended rules live in the Core's system prompt, which a daemon's Core
+    # would not have.
+    task_session = f"{args.session}::task" if args.task else args.session
+
     # Create agent
     try:
         from agent import Agent
 
-        agent = Agent(config_path=args.config, session=args.session, section=section)
+        agent = Agent(
+            config_path=args.config,
+            session=task_session,
+            section=section,
+            attach_remote=not args.task,
+        )
     except Exception as e:
         err(f"Agent creation failed: {e}")
         traceback.print_exc()
@@ -343,6 +372,28 @@ def main():
         if agent.last_turn_error:
             sys.exit(1)
         return
+
+    # Unattended multi-turn task mode
+    if args.task:
+        if not agent.core.config.get("agent.unsafe", False):
+            print(
+                "[warn]Unattended: agent.unsafe is false, so a tool that asks for "
+                "confirmation will be refused[/warn]"
+            )
+        print(f"[weak]Task session:[/weak] [path]{task_session}[/path]")
+        outcome = agent.run_task(args.task)
+        newline()
+        line = (
+            f"Task {outcome.status} after {outcome.iterations} iteration(s) "
+            f"in {outcome.seconds:.1f}s"
+        )
+        if outcome.summary:
+            line += f"\n[dim]{outcome.summary}[/dim]"
+        if outcome.ok:
+            ok(line)
+            return
+        err(line)
+        sys.exit(1)
 
     # Interactive mode
     try:

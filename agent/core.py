@@ -113,6 +113,11 @@ class Core:
         # cached: see _hook_groups() and agent/hooks.py.
         self._hooks = None
 
+        # Unattended mode (`wmk --task`): nobody can answer a question, so the
+        # system prompt says so. A per-turn prompt line would not survive chat
+        # compaction; this does.
+        self.unattended = False
+
         # Initialize API router
         ok, msg = self.initialize_router()
         if not ok:
@@ -361,6 +366,12 @@ class Core:
         """Build the system prompt with personality, skills, and memory."""
         parts = [self.system_prompt]
 
+        # `wmk --task`: no user at the keyboard for the whole run.
+        if getattr(self, "unattended", False):
+            from agent.task import UNATTENDED_NOTICE
+
+            parts.append(UNATTENDED_NOTICE)
+
         # Add soul (identity/persona) before workspace instructions
         soul = self._load_soul_files()
         if soul:
@@ -406,6 +417,11 @@ class Core:
         sections: list[tuple[str, int]] = []
 
         sections.append(("Base system prompt", count_tokens(self.system_prompt)))
+
+        if getattr(self, "unattended", False):
+            from agent.task import UNATTENDED_NOTICE
+
+            sections.append(("Unattended notice", count_tokens(UNATTENDED_NOTICE)))
 
         soul = self._load_soul_files()
         if soul:

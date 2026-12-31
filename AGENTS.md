@@ -37,6 +37,7 @@ wisemonkey/
 │   ├── router.py           # API router implementation for OpenAI, Ollama, and Anthropic.
 │   ├── skills.py           # Skill loading and management.
 │   ├── subagent.py         # Sub-agent identity, delegation and session housekeeping.
+│   ├── task.py             # Unattended multi-turn task driver (`wmk --task`).
 │   ├── tools.py            # Tool definitions.
 │   ├── update.py           # Update management.
 │   ├── utils.py            # Utility functions.
@@ -50,6 +51,7 @@ wisemonkey/
 │   ├── memory.py            # search_knowledge tool.
 │   ├── network.py          # URL fetching.
 │   ├── subagent.py         # delegate_task / delegate_tasks: run a sub-agent process.
+│   ├── task.py             # finish_task: the stop signal for an unattended task.
 │   ├── terminal.py         # Shell command execution.
 │   └── vectorstore.py      # Vector store tool handler.
 ├── skills/                 # Skill definitions. Add new skills here.
@@ -623,6 +625,45 @@ one: `_run_once_local`/`_run_once_remote` set `Agent.last_turn_error` and
 `__main__` exits 1 on it. Without that, a heartbeat whose model endpoint was
 down reported success every time.
 
+### Unattended tasks (`wmk --task`)
+
+`wmk --task "<goal>"` runs a **sequence of turns** in one process until the goal
+is declared finished. A single turn cannot carry a long job: it ends the moment
+the model emits a text answer, and a turn boundary is what gives the driver a
+place to look at the state and decide whether to go again.
+
+- **State is the plan file, not the transcript.** Each iteration after the first
+  sends a short continuation prompt: the goal restated verbatim plus the path of
+  the newest file in `$SESSION_DIR/plans/`, which the model maintains with the
+  ordinary `save_session_plan` / `update_session_plan_content` tools. Restating
+  the goal is what survives `agent.max_chat_history` compaction -- the summary
+  that replaces the older turns does not reliably keep it.
+- **The stop signal is a file, not a phrase.** `tools/task.py::finish_task`
+  writes `$SESSION_DIR/task_result.json` (`status`: `done` | `blocked`, plus a
+  `summary`), and the driver reads it after every turn. `TASK COMPLETED` in the
+  answer is accepted too, but strictly: only when it is the whole of the last
+  line, because "I will write TASK COMPLETED when done" is the same string. The
+  prose sentinel cannot express `blocked`, which is why the tool is primary.
+- **The unattended rule lives in the system prompt**
+  (`agent/task.py::UNATTENDED_NOTICE`, added by `Core._build_system_prompt` when
+  `Core.unattended` is set). Repeating it per turn would put it in the part of
+  the prompt that compaction summarises away.
+- **One turn, one failure, stop.** After each `_run_once_local` the driver
+  checks, in order: the recorded outcome, `last_turn_error`, an `incomplete`
+  stream (a fragment is not an answer -- continuing would build on text the
+  model never finished), `cancelled`, the sentinel, and finally the wall clock.
+  The caps are `agent.task.max_iterations` (25) and `agent.task.max_seconds`
+  (3600); hitting either is a failure, not a success.
+- **Its own session** (`<session>::task`) and **a local Core**
+  (`Agent(attach_remote=False)`): the multi-turn transcript never lands in the
+  interactive history, and the unattended flag is on the Core, which a daemon's
+  Core would not have. A daemon cannot run it for the same reason heartbeats
+  spawn a process rather than run inside one.
+- **Confirmations are denials** unless `agent.unsafe: true` -- `interactive()`
+  is False for a non-TTY run -- so `wmk --task` warns at startup when unsafe is
+  off. The warning is not an opt-in: `unsafe` stays the user's decision.
+- Exit code is 0 only for `done`; `blocked`, the caps, and every error exit 1.
+
 ### Chat memory accounting
 
 `ChatMemory` tracks `total_tokens` and triggers `/history-compact` when it exceeds `agent.max_chat_history`. `total_tokens` is computed by tokenizing the exact rendered history returned by `get_formatted(timestamps=False, width=0)`, including tool-result truncation and compact adjacent tool call/result blocks. Recount after changes to stored exchanges, loading, trimming, or clearing. Both `get_formatted()` and `exchange_info()` (the per-interaction timestamps and sizes behind `/history-info`) render through the one `_render_history()` helper, so keep this accounting in sync with that renderer if its output changes.
@@ -818,6 +859,7 @@ tests/
 ├── test_files.py        # read_file (full read, max_lines, offset window), patch_file (text/line modes), search_content (literal/regex)
 ├── test_jobs.py         # spawn / poll_job / kill_job: incremental output, process-group kill, reaping
 ├── test_mail.py         # send_mail: config, recipient allowlist, confirmation, SMTP (mocked)
+├── test_task.py         # wmk --task driver: stop conditions, caps, finish_task, unattended prompt
 ├── test_palette.py      # The shared colour source: tag coverage, frontend agreement, no stray colours
 ├── test_ipc.py          # IPC protocol: message factories, serialization, loopback transport
 ├── test_emitter.py      # TurnEmitter: core callbacks -> events, cancel state

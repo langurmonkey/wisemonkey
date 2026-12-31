@@ -91,6 +91,13 @@ agent:
   memory_rolling_window_turns: 10
   # Hard cap on tool executions per turn. 0 = unlimited.
   max_tool_calls: 0
+  # Unattended multi-turn tasks (`wmk --task "<goal>"`). The driver runs a
+  # sequence of turns in the session '<session>::task', each continuing from
+  # the session plan, until the model calls finish_task('done'/'blocked').
+  # These are the two hard caps on that loop.
+  # task:
+  #   max_iterations: 25
+  #   max_seconds: 3600
   # A successful tool that takes at least this many seconds prints a
   # "finished in Xs" line; faster ones stay silent, since the "Activating
   # tool" line above already said it ran. Errors are always reported.
